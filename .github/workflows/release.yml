@@ -140,6 +140,9 @@ jobs:
             echo "    sha256sum --check $ARCHIVE.sha256"
             echo "    gh attestation verify $ARCHIVE --repo $GITHUB_REPOSITORY"
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+          # A tag with a suffix (v1.4.0-rc.1) must not become the "Latest" release.
+          PRERELEASE=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then PRERELEASE=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${PRERELEASE[@]}" \
             --title "$GITHUB_REF_NAME" --notes-file notes.md \
             "$ARCHIVE" "$ARCHIVE.sha256" "$ARCHIVE.sha1"
