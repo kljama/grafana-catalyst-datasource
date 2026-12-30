@@ -5,7 +5,31 @@ import { ConfigurationError } from './errors';
 import type { CatalystJsonData, CatalystQuery } from './types';
 
 /**
- * Validates the datasource configuration
+ * True if the URL contains user:password@. jsonData is readable by every Viewer,
+ * so such a URL must never be saved (ADR-0004). A text with an "@" that is not a
+ * valid URL counts too: a password with "/" or "#" makes the URL unparsable.
+ */
+export function hasUserinfo(raw: string): boolean {
+  // Browsers ignore tabs and line breaks in a URL and read "\\" as "/".
+  const text = raw.trim().replace(/[\t\r\n]/g, '');
+  if (/^[^/\\?#]*[/\\]*[^/\\?#]*@/.test(text)) {
+    return true;
+  }
+  try {
+    new URL(text);
+    return false;
+  } catch {
+    return text.includes('@');
+  }
+}
+
+/** True for a base URL that sends everything, including credentials, in clear text. */
+export function isPlainHttp(raw?: string): boolean {
+  return /^\s*http:/i.test(raw ?? '');
+}
+
+/**
+ * Validates the datasource configuration. Error texts never contain the URL.
  */
 export function validateConfig(config: CatalystJsonData): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
@@ -13,11 +37,15 @@ export function validateConfig(config: CatalystJsonData): { valid: boolean; erro
   // Base URL validation
   if (!config.baseUrl || config.baseUrl.trim() === '') {
     errors.push('Base URL is required');
+  } else if (hasUserinfo(config.baseUrl)) {
+    errors.push('Base URL must not contain a user name or password. Use the Username and Password fields');
   } else {
     try {
       const url = new URL(config.baseUrl);
-      if (!url.protocol.startsWith('http')) {
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') {
         errors.push('Base URL must use HTTP or HTTPS protocol');
+      } else if (url.protocol === 'http:' && !config.allowInsecureHttp) {
+        errors.push('Base URL uses unencrypted http://. Use https://, or turn on "Allow unencrypted HTTP"');
       }
     } catch {
       errors.push('Base URL is not a valid URL');

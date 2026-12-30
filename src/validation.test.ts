@@ -1,5 +1,5 @@
 // validation.test.ts: Unit tests for validation utilities
-import { validateConfig, validateQuery, assertValidConfig, assertValidQuery } from './validation';
+import { hasUserinfo, validateConfig, validateQuery, assertValidConfig, assertValidQuery } from './validation';
 import { ConfigurationError } from './errors';
 import type { CatalystJsonData, CatalystQuery } from './types';
 
@@ -47,13 +47,39 @@ describe('validateConfig', () => {
     expect(result.errors).toContain('Base URL must use HTTP or HTTPS protocol');
   });
 
-  it('should accept HTTP URL', () => {
-    const config: CatalystJsonData = {
-      baseUrl: 'http://catalyst.example.com',
-    };
-    const result = validateConfig(config);
-    expect(result.valid).toBe(true);
+  it('should accept an HTTP URL only with allowInsecureHttp', () => {
+    const baseUrl = 'http://catalyst.example.com';
+    expect(validateConfig({ baseUrl }).errors[0]).toContain('unencrypted');
+    expect(validateConfig({ baseUrl, allowInsecureHttp: false }).valid).toBe(false);
+    expect(validateConfig({ baseUrl, allowInsecureHttp: true }).valid).toBe(true);
   });
+
+  it('should reject protocols that only start with http', () => {
+    expect(validateConfig({ baseUrl: 'httpx://catalyst.example.com' }).valid).toBe(false);
+  });
+
+  it.each([
+    'https://user:pw@cc.example',
+    'https://user@cc.example',
+    'https://@cc.example',
+    ' HTTPS://user:pw@cc.example/dna',
+    'https:\\\\user:pw@cc.example',
+    'https:/\t/user:pw@cc.example',
+    'user:pw@cc.example',
+    'https://user:p/w@cc.example',
+    'https://user:p#w@cc.example',
+  ])('should reject credentials in the URL without repeating them: %j', (baseUrl) => {
+    expect(hasUserinfo(baseUrl)).toBe(true);
+    const { errors } = validateConfig({ baseUrl, allowInsecureHttp: true });
+    expect(errors).toEqual(['Base URL must not contain a user name or password. Use the Username and Password fields']);
+  });
+
+  it.each(['https://cc.example', 'https://cc.example:8443/proxy', 'https://cc.example/a@b', 'https://cc.example/?q=a@b', ''])(
+    'should not see credentials in %j',
+    (baseUrl) => {
+      expect(hasUserinfo(baseUrl)).toBe(false);
+    }
+  );
 
   it('should accept HTTPS URL', () => {
     const config: CatalystJsonData = {
