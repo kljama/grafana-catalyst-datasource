@@ -23,6 +23,8 @@ export interface CatalystQuery extends DataQuery {
   priority?: CatalystPriority[];
   status?: CatalystIssueStatus[];
   networkDeviceId?: string;
+  /** Management IP of the device; also holds the IP that v1.0.x saved in deviceId. */
+  networkDeviceIpAddress?: string;
   macAddress?: string;
   siteId?: string[];
   issueName?: string;

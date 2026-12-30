@@ -96,6 +96,7 @@ describe('DataSource', () => {
         queryType: 'alerts',
         siteId: ['$site'],
         networkDeviceId: '$device',
+        networkDeviceIpAddress: '$ip',
         macAddress: '$mac',
       };
 
@@ -105,6 +106,7 @@ describe('DataSource', () => {
   expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$device', {});
   expect(result.siteId).toEqual(['site-123']);
   expect(result.networkDeviceId).toBe('device-456');
+  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$ip', {});
     });
 
     it('should handle undefined values', () => {
@@ -146,6 +148,28 @@ describe('DataSource', () => {
       const result = await datasource.metricFindQuery(undefined);
       expect(result).toHaveLength(4);
       expect(result[0].value).toBe('P1');
+    });
+
+    it.each([
+      ['priorities()', ['P1', 'P2', 'P3', 'P4']],
+      ['priorities', ['P1', 'P2', 'P3', 'P4']],
+      ['', ['P1', 'P2', 'P3', 'P4']],
+      ['issueStatuses()', ['ACTIVE', 'IGNORED', 'RESOLVED']],
+      ['sites()', ['building-a', 'warehouse']],
+      ['sites(search:"building")', ['building-a']],
+      ['nonsense()', []],
+      ['[object Object]', []],
+    ])('should accept the text form %j', async (text, expected) => {
+      datasource.getResource = jest.fn().mockResolvedValue([{ siteId: 'building-a' }, { siteId: 'warehouse' }]);
+      const result = await datasource.metricFindQuery(text);
+      expect(result.map((r) => r.value)).toEqual(expected);
+    });
+
+    it('should replace variables in the search text', async () => {
+      mockTemplateSrv.replace = jest.fn((value) => (value === '$area' ? 'building' : value));
+      datasource.getResource = jest.fn().mockResolvedValue([{ siteId: 'building-a' }, { siteId: 'warehouse' }]);
+      const result = await datasource.metricFindQuery({ type: 'sites', search: '$area' });
+      expect(result.map((r) => r.value)).toEqual(['building-a']);
     });
 
     it('should handle unknown query type', async () => {

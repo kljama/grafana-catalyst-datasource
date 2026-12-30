@@ -74,6 +74,7 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
       siteId: replaceList(q.siteId),
       siteName: replaceList(q.siteName),
       networkDeviceId: replaceString(q.networkDeviceId),
+      networkDeviceIpAddress: replaceString(q.networkDeviceIpAddress),
       macAddress: replaceString(q.macAddress),
       parentSiteName: replaceString(q.parentSiteName),
     };

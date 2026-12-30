@@ -55,12 +55,38 @@ describe('migrateQuery', () => {
     expect(q.status).toEqual(['RESOLVED']);
   });
 
-  it('maps a UUID deviceId to networkDeviceId and keeps other values for the backend', () => {
+  it('maps a deviceId to networkDeviceId or networkDeviceIpAddress and keeps other values', () => {
     const uuid = migrateQuery(fixtures['v1x-device-uuid']);
     expect(uuid.networkDeviceId).toBe(DEVICE_UUID);
     expect(uuid).not.toHaveProperty('deviceId');
 
-    expect(migrateQuery(fixtures['v1x-device-ip']).deviceId).toBe('10.10.20.5');
+    const ip = migrateQuery(fixtures['v1x-device-ip']);
+    expect(ip.networkDeviceIpAddress).toBe('10.10.20.5');
+    expect(ip).not.toHaveProperty('deviceId');
+
+    expect(migrateQuery(fixtures['v1x-device-other']).deviceId).toBe('sw-wien-01');
+  });
+
+  it.each([
+    ['2001:db8::1', true],
+    ['::ffff:10.0.0.1', true],
+    ['255.255.255.255', true],
+    ['10.10.20.256', false],
+    ['10.10.20', false],
+    ['010.1.1.1', false],
+    ['68:ca:e4:79:3f:20', false],
+    ['fe80::1%eth0', false],
+    ['$device', false],
+  ])('deviceId %s is an IP address: %s', (deviceId, isIp) => {
+    const q = migrateQuery({ refId: 'A', queryType: 'alerts', deviceId });
+    expect(q.networkDeviceIpAddress).toBe(isIp ? deviceId : undefined);
+    expect(q.deviceId).toBe(isIp ? undefined : deviceId);
+  });
+
+  it('keeps a current device IP over the legacy one', () => {
+    const q = migrateQuery({ refId: 'A', queryType: 'alerts', deviceId: '10.0.0.1', networkDeviceIpAddress: '10.0.0.2' });
+    expect(q.networkDeviceIpAddress).toBe('10.0.0.2');
+    expect(q).not.toHaveProperty('deviceId');
   });
 
   it("converts aiDriven 'true' and keeps the explicit 'false'", () => {
