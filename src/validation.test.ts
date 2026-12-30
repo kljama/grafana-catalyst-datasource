@@ -122,15 +122,15 @@ describe('validateQuery', () => {
     expect(result.errors).toContain('Limit must be greater than 0');
   });
 
-  it('should reject limit greater than 10000', () => {
+  it('should reject limit greater than 1000', () => {
     const query: CatalystQuery = {
       refId: 'A',
       queryType: 'alerts',
-      limit: 10001,
+      limit: 1001,
     };
     const result = validateQuery(query);
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain('Limit must be less than or equal to 10000');
+    expect(result.errors).toContain('Limit must be less than or equal to 1000');
   });
 
   it('should reject invalid priority values', () => {

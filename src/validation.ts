@@ -74,8 +74,8 @@ export function validateQuery(query: CatalystQuery): { valid: boolean; errors: s
     if (query.limit < 1) {
       errors.push('Limit must be greater than 0');
     }
-    if (query.limit > 10000) {
-      errors.push('Limit must be less than or equal to 10000');
+    if (query.limit > 1000) {
+      errors.push('Limit must be less than or equal to 1000');
     }
   }
 
