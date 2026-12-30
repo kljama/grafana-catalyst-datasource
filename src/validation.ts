@@ -4,20 +4,29 @@
 import { ConfigurationError } from './errors';
 import type { CatalystJsonData, CatalystQuery } from './types';
 
+/** The text as a browser parses it: without tabs, line breaks and leading control characters. */
+function asParsed(raw: string): string {
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\t\r\n]/g, '').replace(/^[\u0000-\u0020]+/, '');
+}
+
 /**
  * True if the URL contains user:password@. jsonData is readable by every Viewer,
  * so such a URL must never be saved (ADR-0004). A text with an "@" that is not a
  * valid URL counts too: a password with "/" or "#" makes the URL unparsable.
+ * If the password starts with digits or "/", as in https://admin:12/3@host, the
+ * URL is valid and "admin:12" looks like host and port. So an "@" anywhere after a
+ * port counts as well; a real base URL has none.
  */
 export function hasUserinfo(raw: string): boolean {
-  // Browsers ignore tabs and line breaks in a URL and read "\\" as "/".
-  const text = raw.trim().replace(/[\t\r\n]/g, '');
-  if (/^[^/\\?#]*[/\\]*[^/\\?#]*@/.test(text)) {
+  // Browsers read "\" as "/".
+  const text = asParsed(raw).trim();
+  if (/^[^/\\?#]*[/\\]*[^/\\?#]*@/.test(text) || /^https?:[/\\]*[^/\\?#]*:\d*[/\\?#].*@/i.test(text)) {
     return true;
   }
   try {
-    new URL(text);
-    return false;
+    // Without a scheme, "admin:" of admin:pw@host is taken for one.
+    return !/^https?:$/.test(new URL(text).protocol) && text.includes('@');
   } catch {
     return text.includes('@');
   }
@@ -25,7 +34,7 @@ export function hasUserinfo(raw: string): boolean {
 
 /** True for a base URL that sends everything, including credentials, in clear text. */
 export function isPlainHttp(raw?: string): boolean {
-  return /^\s*http:/i.test(raw ?? '');
+  return /^http:/i.test(asParsed(raw ?? ''));
 }
 
 /**

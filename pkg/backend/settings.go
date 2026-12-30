@@ -185,7 +185,7 @@ func validateBaseURL(base string, allowHTTP bool) error {
 	}
 	// "https://admin:12/3@host" is a password with a slash, not host "admin" with
 	// port 12. An "@" in the path is accepted only without a port.
-	if u.User != nil || (u.Port() != "" && strings.Contains(base, "@")) {
+	if u.User != nil || ((u.Port() != "" || strings.HasSuffix(u.Host, ":")) && strings.Contains(base, "@")) {
 		return errBaseURLUserinfo
 	}
 	if (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {

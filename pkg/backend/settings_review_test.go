@@ -55,7 +55,7 @@ func TestSec_R9_SettingsInAnotherCaseHaveNoEffect(t *testing.T) {
 // first part as host and port.
 func TestSec_R9_UserinfoThatLooksLikeHostAndPort(t *testing.T) {
 	at := string(rune(64))
-	for _, base := range []string{"https://admin:12/3" + at + "h", "https://admin:44?x" + at + "h", "https://admin:44#x" + at + "h"} {
+	for _, base := range []string{"https://admin:12/3" + at + "h", "https://admin:44?x" + at + "h", "https://admin:44#x" + at + "h", "https://admin:/x" + at + "h"} {
 		if _, err := ParseInstanceSettings([]byte(`{"baseUrl":"`+base+`"}`), nil); !errors.Is(err, errBaseURLUserinfo) {
 			t.Errorf("%s: %v", base, err)
 		}
