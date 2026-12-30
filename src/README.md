@@ -70,6 +70,8 @@ Use a Catalyst Center account with read-only rights. Everyone who can query the 
 
 Click **Save & test** to confirm connectivity.
 
+Grafana caches data source settings for up to 5 seconds. If you edit a data source that is in use, wait 5 seconds and click **Save & test** again: the first test can still check the old address. When you change the address and the password together, the new password can reach the old address during this time. To avoid that, create a new data source for the new address.
+
 ---
 
 ## Query Editor
