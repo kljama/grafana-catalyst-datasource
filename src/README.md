@@ -40,11 +40,33 @@ Query **Cisco Catalyst Center** (formerly DNA Center) assurance data directly fr
 
 Set up the datasource by providing the following:
 
-- **Base URL**: The root URL of your Catalyst Center instance (e.g., `https://catalyst.example.com`). The plugin handles API paths automatically.
+- **Base URL**: The root URL of your Catalyst Center instance (e.g., `https://catalyst.example.com`). The plugin handles API paths automatically. Do not put a user name or password in the URL.
+- **Allow unencrypted HTTP**: Needed for an `http://` base URL. Credentials are then sent in clear text.
 - **Credentials**:
   - **Username/Password**: For token-based authentication.
   - **API Token (Optional)**: Use a pre-issued token to bypass username/password login.
-- **Skip TLS Verification**: Enable this only for development environments with self-signed certificates.
+- **Verify with CA certificate**, **CA certificate**, **TLS server name**: For a certificate from a private CA. The factory certificate of Catalyst Center needs both the CA certificate and the server name, usually `dragonfly-kong-frontend`.
+- **Skip TLS Verification**: Turns the certificate check off. Anyone on the network path can then read the credentials. Use it for tests only.
+
+Provisioning example:
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: Catalyst Center
+    type: grafana-catalyst-datasource
+    access: proxy
+    jsonData:
+      baseUrl: https://catalyst.example.com
+      tlsAuthWithCACert: true
+      serverName: dragonfly-kong-frontend
+    secureJsonData:
+      username: $CATALYST_USER
+      password: $CATALYST_PASSWORD
+      tlsCACert: $CATALYST_CA
+```
+
+Use a Catalyst Center account with read-only rights. Everyone who can query the data source sees what this account sees.
 
 Click **Save & test** to confirm connectivity.
 
@@ -59,7 +81,7 @@ Click **Save & test** to confirm connectivity.
 - **MAC Address**: Filter by client MAC address.
 - **Priority**: Comma-separated list (e.g., `P1,P2`).
 - **Status**: Comma-separated list (`ACTIVE,RESOLVED,IGNORED`).
-- **Limit**: Maximum number of issues to return.
+- **Limit**: Maximum number of issues to return, newest first. Default 100, at most 1000. The panel shows a notice when the default or the maximum cuts the result.
 
 ### Site Health Endpoint
 
@@ -93,6 +115,8 @@ localStorage.setItem('catalyst_log_level', 'DEBUG');
 ```
 
 Then reload Grafana and check browser console for detailed logs.
+
+Error messages show the API name, the HTTP status and the numeric error code of Catalyst Center. To see an excerpt of the answer, set the Grafana log level to `debug`. The time range of an issues query can be at most 180 days.
 
 ---
 
