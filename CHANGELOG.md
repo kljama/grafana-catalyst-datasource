@@ -30,7 +30,10 @@ This is a security release. Update from every earlier version. The decisions beh
 - Releases carry a SHA-256 file and a build provenance attestation.
 
 ### Added
-- **Verified TLS with a private CA:** CA certificate and TLS server name in the data source settings (`tlsAuthWithCACert`, `tlsCACert`, `serverName`), so that "Skip TLS verification" is no longer needed.
+- **Verified TLS with a private CA:** CA certificate and TLS server name in the data source settings (`tlsAuthWithCACert`, `tlsCACert`, `serverName`), so that "Skip TLS verification" is no longer needed. The factory certificate of an appliance needs both.
+- **Warnings in the settings** for unencrypted HTTP and for skipped TLS verification.
+- **Query editor:** Device IP filter.
+- **Variables:** Text queries such as `priorities()` or `sites(search:"x")`, and dashboard variables in the search text.
 - Proxy support through `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
 
 ### Changed
@@ -42,6 +45,11 @@ This is a security release. Update from every earlier version. The decisions beh
 ### Fixed
 - **An answer that is not API data,** for example the web page that Catalyst Center sends for a wrong path, is an error. It looked like "no issues", and Save & test passed.
 - **Time ranges over 180 days** show the reason instead of a raw error.
+- **The variable editor is back.** Variables saved by 1.0.5 can be edited again.
+- **Queries run after a change in the editor.** Opening a panel no longer marks it as changed.
+- **Query Type** is no longer empty for saved and new panels. Site Type is shown after reopening.
+- **A device filter saved by 1.0.x** is visible and can be removed.
+- **The help link** in the settings points to the current repository.
 - **Site health:** A failed request is shown as an error or a notice instead of an empty table.
 - **Issue queries with a limit above 25:** The backend requested 50 issues per page, but the Catalyst Center API accepts at most 25. Depending on the server, such queries (including the default limit of 100) failed with HTTP 400 or never returned more than 25 issues per site. Pages are now 25 issues.
 - **Dashboards saved with v1.0.4/v1.0.5:** Saved issue panels failed with "invalid query model" or silently lost filters after the upgrade. Old query shapes are accepted again:
