@@ -315,7 +315,7 @@ All frontend code lives in `src/`.
    - Runs `npm ci` and `npm run build`.
    - Builds backend binaries for `linux/amd64` using `Magefile.go`.
    - Packages the plugin into `grafana-catalyst-datasource-<version>.zip`.
-   - Generates a SHA-1 checksum file.
+   - Generates SHA-256 and SHA-1 checksum files and a build provenance attestation.
    - Publishes a GitHub Release with attached assets.
 
 ### 7.3 Release Option B — Local Packaging

@@ -159,6 +159,8 @@ The total is about 30.5 developer-days, roughly 6–7 weeks for one developer.
 
 ### Phase 1 – Critical fixes (release 1.0.6)
 
+**Release:** 1.0.6 was replaced by the security release 1.4.0 ([ADR-0001](docs/adr/0001-version-1.4.0.md)), which also contains WP2.1, WP2.4, WP3.1–WP3.3 and WP3.5.
+
 **Status:** WP1.1–WP1.4 done on branch `fix/1.0.6`. All fixtures assigned to them pass; only `provisioned-no-limit` (WP2.5) and `current-sitehealth-legacy-metrics` (WP4.2) are still pending. WP1.5 needs the manual check and the release tag.
 
 #### WP1.1 Issue paging within the API limit
