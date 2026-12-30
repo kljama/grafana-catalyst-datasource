@@ -57,17 +57,17 @@ func TestNormalizeIssueStatus(t *testing.T) {
 
 func TestBuildAssuranceParamsFromQuery(t *testing.T) {
 	q := QueryModel{
-		SiteID:          []string{"site-123"},
-		NetworkDeviceID: "dev-456",
-		MACAddress:      "00:11:22:33:44:55",
-		Priority:        []string{"P2"},
-		Status:          []string{"resolved"},
+		siteHierarchyIDs: []string{"*site-123*", "*site-456*"},
+		NetworkDeviceID:  "dev-456",
+		MACAddress:       "00:11:22:33:44:55",
+		Priority:         []string{"P2"},
+		Status:           []string{"resolved"},
 	}
 
 	params := buildAssuranceParamsFromQuery(q, 1700000000000, 1700003600000, 100, 1)
 
 	want := url.Values{
-		"siteId":          []string{"site-123"},
+		"siteHierarchyId": []string{"*site-123*", "*site-456*"},
 		"networkDeviceId": []string{"dev-456"},
 		"macAddress":      []string{"00:11:22:33:44:55"},
 		"priority":        []string{"P2"},

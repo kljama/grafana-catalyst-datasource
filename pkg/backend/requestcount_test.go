@@ -32,8 +32,9 @@ func TestUpstreamRequestsPerPanelRefresh(t *testing.T) {
 		{"limit 25", nil, func(*fakeCC) map[string]any { return map[string]any{"limit": 25} }, 2, 1},
 		{"limit 100", nil, func(*fakeCC) map[string]any { return map[string]any{"limit": 100} }, 5, 4},
 		{"no limit, 1204 issues", func(f *fakeCC) { f.addIssues(1000, f.Sites[3]) }, func(*fakeCC) map[string]any { return map[string]any{} }, 5, 4},
-		{"8 sites, limit 100", nil, func(f *fakeCC) map[string]any { return map[string]any{"limit": 100, "siteId": siteIDs(f)} }, 5, 4},
-		{"8 sites, 4 issues", func(f *fakeCC) { f.Issues = f.defaultIssues() }, func(f *fakeCC) map[string]any { return map[string]any{"limit": 100, "siteId": siteIDs(f)} }, 2, 1},
+		// With a site filter, the first query also reads the site list (ADR-0011).
+		{"8 sites, limit 100", nil, func(f *fakeCC) map[string]any { return map[string]any{"limit": 100, "siteId": siteIDs(f)} }, 6, 4},
+		{"8 sites, 4 issues", func(f *fakeCC) { f.Issues = f.defaultIssues() }, func(f *fakeCC) map[string]any { return map[string]any{"limit": 100, "siteId": siteIDs(f)} }, 3, 1},
 		{"site list answers 502, limit 25", func(f *fakeCC) { f.SetStatus(epSites, 502) }, func(*fakeCC) map[string]any { return map[string]any{"limit": 25} }, 2, 1},
 		{"issues API answers 403", func(f *fakeCC) { f.SetStatus(epIssues, 403) }, func(*fakeCC) map[string]any { return map[string]any{"limit": 25} }, 2, 1},
 		{"wrong password", func(f *fakeCC) { f.SetStatus(epToken, 401) }, func(*fakeCC) map[string]any { return map[string]any{"limit": 25} }, 1, 0},

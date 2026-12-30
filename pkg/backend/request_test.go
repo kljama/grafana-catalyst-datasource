@@ -304,7 +304,7 @@ func TestIssues_NewestFirstInOneSeriesForAllSites(t *testing.T) {
 		t.Errorf("%d requests, want 2 pages", len(reqs))
 	}
 	for _, r := range reqs {
-		if len(r.Query["siteId"]) != 3 || r.Query.Get("sortBy") != "mostRecentOccurredTime" || r.Query.Get("order") != "desc" {
+		if len(r.Query["siteHierarchyId"]) != 3 || r.Query.Get("sortBy") != "mostRecentOccurredTime" || r.Query.Get("order") != "desc" {
 			t.Errorf("request %v", r.Query)
 		}
 	}

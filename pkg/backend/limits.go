@@ -37,6 +37,10 @@ const (
 	failureCacheTime = 30 * time.Second // failed login, rejected token, failed site list
 	maxRetryAfter    = 10 * time.Second // longest wait after a 429
 
+	// An issues query with site IDs waits this long for the site list. The filter
+	// works without it (ADR-0011).
+	siteLookupTimeout = 5 * time.Second
+
 	healthLoginInterval = 10 * time.Second // time between two logins of the health check
 
 	maxLogExcerpt = 200 // characters of an upstream body in the DEBUG log

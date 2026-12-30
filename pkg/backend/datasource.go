@@ -158,6 +158,10 @@ func firstUnresolved(names []string, unresolved map[string]error) error {
 // queryIssues handles the assurance issues query type (the default).
 func (i *dsInstance) queryIssues(ctx context.Context, qm *QueryModel, refID string) (*data.Frame, error) {
 	limit, cutNotice := qm.issueLimit()
+	var siteNotice string
+	if qm.siteHierarchyIDs, siteNotice = i.issueSiteFilter(ctx, qm.SiteID); siteNotice != "" {
+		qm.notices = append(qm.notices, siteNotice)
+	}
 	issues, incomplete, err := i.client.FetchAllIssues(ctx, *qm, limit)
 	if err != nil {
 		return nil, err
