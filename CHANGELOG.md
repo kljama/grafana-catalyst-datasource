@@ -21,7 +21,7 @@ This is a security release. Update from every earlier version. The decisions beh
 
 ### Security
 - **Data sources are isolated from each other:** Token and site list were cached per UID. With several organizations on one Grafana, another organization's admin could obtain the Catalyst Center token by reusing the UID.
-- **Settings take effect at once:** An edit left the old token, password and TLS setting in use until the plugin restarted, including a "Skip TLS verification" that had been turned off.
+- **Changed settings take effect within seconds:** An edit left the old token, password and TLS setting in use until the plugin restarted, including a "Skip TLS verification" that had been turned off.
 - **Redirects** are followed only on the same host. The token was sent to every redirect target before.
 - **Limits** for rows, sites, pages, answer size, concurrent requests and logins. One query could use up the request budget of all users.
 - **Error messages and logs** no longer contain text from Catalyst Center or from a proxy, which could include the token.
