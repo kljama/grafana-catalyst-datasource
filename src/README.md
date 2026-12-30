@@ -40,7 +40,7 @@ Query **Cisco Catalyst Center** (formerly DNA Center) assurance data directly fr
 
 Set up the datasource by providing the following:
 
-- **Base URL**: The root URL of your Catalyst Center instance (e.g., `https://catalyst.example.com`). The plugin handles API paths automatically. Do not put a user name or password in the URL.
+- **Base URL**: The root URL of your Catalyst Center instance (e.g., `https://catalyst.example.com`). The plugin handles API paths automatically. If a reverse proxy serves Catalyst Center below a path, add the path: `https://gateway.example.com/catalyst`. Do not put a user name or password in the URL.
 - **Allow unencrypted HTTP**: Needed for an `http://` base URL. Credentials are then sent in clear text.
 - **Credentials**:
   - **Username/Password**: For token-based authentication.
@@ -80,13 +80,27 @@ Grafana caches data source settings for up to 5 seconds. If you edit a data sour
 
 ### Alerts Endpoint
 
-- **Site ID**: Filter by site UUID.
+- **Site**: Filter by one or more sites. A site includes all sites below it: an area shows the issues of its buildings and floors. Global shows all issues. Hand-written queries can use `siteId` (UUID) or `siteName`, a name or a full path such as `Global/Austria/Vienna/HQ`.
 - **Device ID**: Filter by device UUID.
 - **Device IP**: Filter by the IP address of the device.
 - **MAC Address**: Filter by client MAC address.
 - **Priority**: Comma-separated list (e.g., `P1,P2`).
 - **Status**: Comma-separated list (`ACTIVE,RESOLVED,IGNORED`).
 - **Limit**: Maximum number of issues to return, newest first. Default 100, at most 1000. The panel shows a notice when the default or the maximum cuts the result.
+
+The table has these columns:
+
+| Column | Content |
+|---|---|
+| Time | First occurrence |
+| Issue ID, Priority, Status, Category, Details | As in Catalyst Center |
+| Title | Readable summary |
+| Device ID | ID of the network device or sensor: a UUID, or the MAC address for some access points |
+| MAC | MAC address of the client, or of an access point |
+| Site Name, Parent Site | Site of the issue and the next level above it |
+| Issue Type | Internal name, for example `switch_cpu_high` |
+| Entity Type | `network device`, `client`, `application` or `sensor` |
+| Last Occurred | Most recent occurrence; issues are sorted by it |
 
 ### Site Health Endpoint
 
@@ -128,6 +142,8 @@ Error messages show the API name, the HTTP status and the numeric error code of 
 Common messages:
 
 - **site 'X' not found**: The query filters by a site name that Catalyst Center does not have, or by a dashboard variable that does not exist. A variable with an empty value is no error, see [Template Variables](#template-variables).
+- **site 'X' is ambiguous**: Several sites have this name. Use the full path or select the site in the query editor.
+- **selected sites are not in the site list**: The sites were deleted, or the query has a text that is not a site ID.
 - **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.
 - **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.
 - **the data source setting jsonData.… must be …**: A provisioned setting has the wrong type, for example `"true"` in quotes.

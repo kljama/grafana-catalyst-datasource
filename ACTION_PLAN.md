@@ -70,7 +70,7 @@ This plan turns [FUNCTIONAL_REVIEW.md](FUNCTIONAL_REVIEW.md) into concrete work.
 |---|---|---|
 | D1 | One shared `DefaultIssueLimit = 100`; backend hard limit clamped to 1..1000. | **Decided** |
 | D2 | Legacy `deviceId`: UUID → `networkDeviceId`; IP → `networkDeviceIpAddress`; anything else → dropped, with a frame notice. | **Decided** |
-| D3 | Issue site filter includes descendants via `siteHierarchyId`. Implemented as a prefix match on the site's own `siteHierarchyId` from `v1/sites` (`siteHierarchyId=<hierarchyId>*`), which is the precise form of `*<uuid>*`. Confirm in the lab (WP2.0). | **Decided** |
+| D3 | Issue site filter includes descendants via `siteHierarchyId=*<uuid>*` ([ADR-0011](docs/adr/0011-site-filter-includes-sites-below.md)). The prefix match planned first fails if only one of the two APIs starts the value with "/". Confirm the counts in the lab (WP2.0). | **Decided** |
 | D4 | Site-health selection includes descendants. | **Decided: yes** |
 | D5 | Username stays in `secureJsonData`, shown with `SecretInput` and its "configured" state. | **Decided** |
 | D6 | Issues frame: Title = `summary` (fallback `name`); add `Issue Type`, `Entity Type`, `Last Occurred` at the end; remove the always-empty `Rule` column. | **Decided** |
@@ -264,6 +264,8 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 
 ### Phase 2 – Issue data correctness (release 1.1.0)
 
+**Release:** 1.5.0. **Status:** WP2.2, WP2.3, WP2.5, WP3.6 and WP3.7 are done; WP2.1, WP2.4, WP3.1–WP3.3 and WP3.5 came with 1.4.0. WP2.0 is open: no 3.1.6 system with issues is available, so the site filter and the entity types are tested against the specification only.
+
 #### WP2.0 Lab verification on Catalyst Center 3.1.6
 **Fixes:** confirms H5, D3 and the C1 server behavior; prepares Phase 4 · **Effort:** 1 d plus lab access · **Depends on:** D10
 
@@ -305,8 +307,8 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 
 **Files:** `pkg/backend/params.go`, `datasource.go`, tests
 
-- [ ] For each selected site, look up its `siteHierarchyId` in the site cache (`v1/sites`, WP3.6) and send `siteHierarchyId=<hierarchyId>*` instead of `siteId`.
-- [ ] If a site is missing from the cache, fall back to `siteHierarchyId=*<uuid>*` and add a notice.
+- [x] For each selected site, send `siteHierarchyId=*<uuid>*` instead of `siteId` (D3), and no filter for Global.
+- [x] If a site is missing from the site list, add a notice.
 
 **Done when:** a fake-server test shows that selecting an area returns the issues of its buildings and floors, and the lab check from WP2.0 confirms it.
 
@@ -315,9 +317,9 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 
 **Files:** `pkg/backend/transformer.go`, `transformer_test.go`
 
-- [ ] Device ID = `entityId` for device entity types; MAC = `entityId` for client entity types (types from WP2.0).
-- [ ] Columns per D6: Title from `summary` (fallback `name`); add `Issue Type`, `Entity Type`, `Last Occurred`; remove `Rule`.
-- [ ] Site Name: use the response's `siteName`/`siteHierarchy` first, then the site cache, then the ID. Parent Site: the parent segment of `siteHierarchy`.
+- [x] Device ID = `entityId` for device entity types; MAC = `entityId` for client entity types (types from WP2.0).
+- [x] Columns per D6: Title from `summary` (fallback `name`); add `Issue Type`, `Entity Type`, `Last Occurred`; remove `Rule`.
+- [x] Site Name: use the response's `siteName`/`siteHierarchy` first, then the site cache, then the ID. Parent Site: the parent segment of `siteHierarchy`.
 
 **Done when:** 3.1.6 spec-example issues produce non-empty Device ID, MAC, Title and Site Name with no site cache available.
 
@@ -339,8 +341,8 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 
 **Files:** `pkg/backend/datasource.go`, `src/types.ts`, `src/components/QueryEditor.tsx`
 
-- [ ] Use `DefaultIssueLimit = 100` in the backend and frontend. Clamp the backend hard limit to 1..1000.
-- [ ] Limit input: an empty field means the default; never store `NaN`.
+- [x] Use `DefaultIssueLimit = 100` in the backend and frontend. Clamp the backend hard limit to 1..1000.
+- [x] Limit input: an empty field means the default; never store `NaN`.
 - [x] Backend: drop blank site IDs. If a given site name does not resolve, return the error "site 'X' not found" (stricter than planned: one bad name is enough).
 
 **Done when:** unit tests pass for `limit` absent, `null`, `NaN` and 5000; for `siteId: ['a','']`; and for an unknown site name.
@@ -413,11 +415,11 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 
 **Files:** `pkg/backend/site_translator.go`, `model.go`, `datasource.go` (`sites` resource)
 
-- [ ] Replace `SiteURL` (`/dna/intent/api/v2/site`) with `/dna/intent/api/v1/sites`, paged with `offset` from 1 and `limit=500`.
-- [ ] `Site{ID, ParentID, Name, NameHierarchy, Type, SiteHierarchyID}`, read directly from the response.
-- [ ] Fetch outside the lock: build new maps, then swap them under the lock. On failure, keep the old data and wait 30 s before retrying.
-- [ ] Name → ID: key by `nameHierarchy`. A leaf name that matches several sites returns an "ambiguous site name" error.
-- [ ] The `sites` resource returns `id`, `name`, `nameHierarchy`, `type` and `siteHierarchyId`. The frontend reads `name`/`id` as before.
+- [x] Replace `SiteURL` (`/dna/intent/api/v2/site`) with `/dna/intent/api/v1/sites`, paged with `offset` from 1 and `limit=500`.
+- [x] `Site{ID, ParentID, Name, NameHierarchy, Type, SiteHierarchyID}`, read directly from the response.
+- [x] Fetch outside the lock: build new maps, then swap them under the lock. On failure, keep the old data and wait 30 s before retrying.
+- [x] Name → ID: key by `nameHierarchy`. A leaf name that matches several sites returns an "ambiguous site name" error.
+- [x] The `sites` resource returns `id`, `name`, `nameHierarchy`, `type` and `siteHierarchyId`. The frontend reads `name`/`id` as before.
 
 **Done when:**
 - Fake-server tests cover paging over 500+ sites and duplicate leaf names.
@@ -429,10 +431,10 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 
 **Files:** `pkg/backend/model.go`, `datasource.go`
 
-- [ ] One builder `endpointURL(base, path)` that clears the query and fragment, used for every endpoint.
-- [ ] `dnacPrefix`: when there is no `dna` segment, use the whole path as the prefix.
-- [ ] `ParseInstanceSettings`: trim spaces and require an `http` or `https` scheme.
-- [ ] Update the ConfigEditor description to show both forms: `https://host` and `https://gw/prefix`.
+- [x] One builder `endpointURL(base, path)` that clears the query and fragment, used for every endpoint.
+- [x] `dnacPrefix`: when there is no `dna` segment, use the whole path as the prefix.
+- [x] `ParseInstanceSettings`: trim spaces and require an `http` or `https` scheme.
+- [x] Update the ConfigEditor description to show both forms: `https://host` and `https://gw/prefix`.
 
 **Done when:** `model_test` covers a prefix without `/dna`, a trailing slash, an existing `/dna` path, a baseUrl with `?x=1#y`, a value with trailing spaces and one without a scheme. A prefix-mounted fake server passes CheckHealth.
 

@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - unreleased
+
+Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
+
+This release corrects the data of issue queries. Site filters and columns follow the API specification of Catalyst Center 3.1.6. They were tested with a simulated server, not with real issues.
+
+### Before you update
+- **Panels with a site filter can show more issues:** A selected site now includes all sites below it.
+- **Title shows the readable summary.** The internal key, for example `switch_cpu_high`, moved to the new column Issue Type. Change panels, transformations and links that look for the key in Title.
+- **The column Rule is gone.** It was always empty.
+- **A site name that several sites have is an error** in issue queries. Use the full path, for example `Global/Austria/Vienna/HQ`, or select the site in the query editor.
+- **The path of the base URL is used.** `https://catalyst.example.com/some/path` worked before, because the path was dropped. Remove a path that is not the prefix of a reverse proxy.
+
+### Added
+- **Issues table:** The columns Issue Type, Entity Type and Last Occurred, at the end of the table.
+- **Site names in queries** can be full paths.
+- **A notice** if selected sites are not in the site list of Catalyst Center, for example because they were deleted.
+
+### Changed
+- **Site filter of issue queries:** Global shows all issues, also those without a site. An issue query with a site filter reads the site list once in 5 minutes.
+- **Site health** says so if several sites have the name in the query. It shows all of them, as before.
+- **Logs** show the API path without the proxy prefix.
+
+### Fixed
+- **Areas and buildings showed no issues** if the issues belonged to their floors.
+- **Device ID and MAC were always empty.** An access point that Catalyst Center identifies by its MAC address appears in both columns.
+- **Two sites with the same name:** The plugin silently used one of them.
+- **Reverse proxy:** `https://gateway/prefix` works without `/dna` at the end.
+- **A saved limit that is not a number** no longer reaches the backend. The default of 100 applies.
+
 ## [1.4.0] - 2026-12-30
 
 Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
