@@ -421,3 +421,80 @@ func TestRev_EscapedPasswordInDebugExcerpt(t *testing.T) {
 		t.Errorf("password in JSON escaping is not removed: %s", x)
 	}
 }
+
+func TestRev_SlowRequestsBecomeFailedLogin(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	var logins atomic.Int64
+	var slow atomic.Bool
+	srv := revServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if isLogin(r) {
+			logins.Add(1)
+			fmt.Fprint(w, `{"Token":"t"}`)
+			return
+		}
+		if slow.Load() {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(40 * time.Second):
+			}
+			return
+		}
+		fmt.Fprint(w, `{"response":[]}`)
+	})
+	ds, ctx := NewDatasource(), context.Background()
+	pc := secPC(1, 1, "u", srv.URL, false, secCreds)
+	if e := secQuery(ctx, ds, pc, `{}`).Error; e != nil {
+		t.Fatal(e)
+	}
+	slow.Store(true)
+	// Two waves, so that the slots are taken again when the first wave times out.
+	for i := 0; i < 10; i++ {
+		go secQuery(ctx, ds, pc, `{}`)
+	}
+	time.Sleep(time.Second)
+	inst, _ := ds.instance(ctx, pc)
+	inst.client.tokens.mu.Lock()
+	inst.client.tokens.expiresAt = time.Now() // the token expires now
+	inst.client.tokens.mu.Unlock()
+	e1 := secQuery(ctx, ds, pc, `{}`).Error
+	slow.Store(false)
+	time.Sleep(500 * time.Millisecond)
+	inst.client.tokens.mu.Lock()
+	failedFor := time.Until(inst.client.tokens.failedUntil)
+	inst.client.tokens.mu.Unlock()
+	t.Logf("query during the load: %v; logins the server saw: %d; failure cached for %v", e1, logins.Load(), failedFor)
+	if failedFor > 0 && logins.Load() == 1 {
+		t.Errorf("no login was sent, but a login failure is cached for %v and every query gets it", failedFor.Round(time.Second))
+	}
+}
+
+func TestRev_RepeatedPagesWithoutIDs(t *testing.T) {
+	var n atomic.Int64
+	srv := revServer(t, func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		var limit int
+		fmt.Sscan(r.URL.Query().Get("limit"), &limit)
+		fmt.Fprint(w, `{"response":[`+strings.TrimSuffix(strings.Repeat(`{"x":1},`, limit), ",")+`]}`)
+	})
+	dr := secQuery(context.Background(), NewDatasource(), secPC(1, 1, "u", srv.URL, false, tokenOnly), `{"queryType":"siteHealth"}`)
+	t.Logf("requests: %d, rows: %d, err: %v", n.Load(), frameRows(dr), dr.Error)
+	if n.Load() > 4 {
+		t.Errorf("a server that repeats a page without IDs caused %d requests for one query", n.Load())
+	}
+}
+
+func TestRev_UnresolvedSiteNameShowsEverything(t *testing.T) {
+	cc := newFakeCC(t)
+	dr := secQuery(context.Background(), NewDatasource(), cc.pluginContext("u"), `{"siteName":["No such site"]}`)
+	var notices []string
+	if len(dr.Frames) > 0 && dr.Frames[0].Meta != nil {
+		for _, x := range dr.Frames[0].Meta.Notices {
+			notices = append(notices, x.Text)
+		}
+	}
+	if frameRows(dr) > 0 && len(notices) == 0 {
+		t.Errorf("site filter was dropped: %d rows of all sites, no notice", frameRows(dr))
+	}
+}
