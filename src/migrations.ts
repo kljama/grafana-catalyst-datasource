@@ -8,6 +8,23 @@ import type { CatalystQuery } from './types';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Accepts the same plain IPv4 and IPv6 addresses as net.ParseIP in the backend. */
+function isIpAddress(value: string): boolean {
+  const octet = '(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+  if (new RegExp(`^${octet}(\\.${octet}){3}$`).test(value)) {
+    return true;
+  }
+  if (!value.includes(':') || !/^[0-9a-f:.]+$/i.test(value)) {
+    return false;
+  }
+  try {
+    new URL(`http://[${value}]/`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Converts a saved list value (array, single string, empty string or null) to a string array. */
 export function toStringList(value: unknown): string[] {
   const items = Array.isArray(value) ? value : [value];
@@ -22,8 +39,9 @@ export function toStringList(value: unknown): string[] {
  * - siteId, siteName, priority, status, metrics: always arrays when present;
  *   a string becomes [s], and '' or null becomes [].
  * - issueStatus becomes status, severity becomes priority (unless already set).
- * - deviceId holding a device UUID becomes networkDeviceId. Other deviceId values
- *   (an IP address, a name) are kept for the backend, which maps or reports them.
+ * - deviceId holding a device UUID becomes networkDeviceId, an IP address becomes
+ *   networkDeviceIpAddress. Other deviceId values (a name) are kept: the backend
+ *   reports them and the query editor lets the user remove them.
  * - aiDriven 'true' becomes true. 'false' stays the string 'false', which means
  *   "only non-AI issues" and differs from the switch's false ("no filter").
  */
@@ -52,6 +70,11 @@ export function migrateQuery(query: CatalystQuery): CatalystQuery {
   if (deviceId && UUID.test(deviceId)) {
     if (!q.networkDeviceId) {
       q.networkDeviceId = deviceId;
+    }
+    delete q.deviceId;
+  } else if (deviceId && isIpAddress(deviceId)) {
+    if (!q.networkDeviceIpAddress) {
+      q.networkDeviceIpAddress = deviceId;
     }
     delete q.deviceId;
   }

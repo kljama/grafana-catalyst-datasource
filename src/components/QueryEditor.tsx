@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Field, Input, InlineField, MultiSelect, Switch, AsyncSelect, Select } from '@grafana/ui';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Field, Input, InlineField, MultiSelect, Switch, AsyncSelect, Select } from '@grafana/ui';
 import type { QueryEditorProps, SelectableValue } from '@grafana/data';
 import { DataSource } from '../datasource';
 import {
@@ -7,7 +7,6 @@ import {
   CatalystJsonData,
   CatalystPriority,
   CatalystIssueStatus,
-  DEFAULT_QUERY,
   QueryType,
 } from '../types';
 import { migrateQuery } from '../migrations';
@@ -15,14 +14,55 @@ import { migrateQuery } from '../migrations';
 // Props: Provided by Grafana plugin system
 type Props = QueryEditorProps<DataSource, CatalystQuery, CatalystJsonData>;
 
-// useDebounced: Custom hook to debounce value changes for smoother UX and reduced backend load
-function useDebounced<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value);
+// Delay between the last edit and saving plus running the query
+const COMMIT_DELAY_MS = 400;
+
+/**
+ * useQueryDraft: edits show at once and are saved and run together after a pause,
+ * or when the focus leaves a field. Without an edit nothing is saved or run, so
+ * opening a panel neither marks it as changed nor sends a request.
+ */
+function useQueryDraft({ query, onChange, onRunQuery }: Pick<Props, 'query' | 'onChange' | 'onRunQuery'>) {
+  const [draft, setDraft] = useState<Partial<CatalystQuery>>({});
+  const draftRef = useRef(draft);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  // The timer must see the props of its own time, not those of the edit.
+  const props = useRef({ query, onChange, onRunQuery });
+  props.current = { query, onChange, onRunQuery };
+
+  const replaceDraft = (next: Partial<CatalystQuery>) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  /** Saves and runs pending edits now. Does nothing without an edit. */
+  const flush = () => {
+    if (timer.current === undefined) {
+      return;
+    }
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    props.current.onChange({ ...migrateQuery(props.current.query), ...draftRef.current });
+    props.current.onRunQuery();
+  };
+
+  const update = (patch: Partial<CatalystQuery>) => {
+    replaceDraft({ ...draftRef.current, ...patch });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(flush, COMMIT_DELAY_MS);
+  };
+
+  // The saved edit came back (or the query changed elsewhere): the draft is done.
   useEffect(() => {
-    const h = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(h);
-  }, [value, delayMs]);
-  return debounced;
+    if (timer.current === undefined && Object.keys(draftRef.current).length > 0) {
+      replaceDraft({});
+    }
+  }, [query]);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const saved = useMemo(() => migrateQuery(query), [query]);
+  return { filters: { ...saved, ...draft }, update, flush };
 }
 
 // Priority dropdown options
@@ -68,55 +108,23 @@ const siteHealthMetricOptions: Array<SelectableValue<string>> = [
   { label: 'Switch Devices (Total)', value: 'switchDeviceTotalCount' },
 ];
 
-// Define a type for the filter state
-type Filters = Omit<Partial<CatalystQuery>, 'refId' | 'queryType' | 'enrich'>;
-
 const queryTypeOptions: Array<SelectableValue<QueryType>> = [
   { label: 'Assurance Issues', value: 'assuranceIssues' },
   { label: 'Site Health', value: 'siteHealth' },
 ];
 
+/** An empty or invalid limit is left out; the default then applies. */
+function parseLimit(text: string): number | undefined {
+  const n = parseInt(text, 10);
+  return Number.isNaN(n) ? undefined : n;
+}
+
 const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource }) => {
-  const { queryType } = query;
-
-  // Unified state for all filters. Saved queries of older versions (v1.0.x) are
-  // migrated first, so list fields are always arrays (see migrations.ts).
-  const [filters, setFilters] = useState<Filters>(() => {
-    const saved = migrateQuery(query);
-    return {
-      siteId: saved.siteId ?? DEFAULT_QUERY.siteId,
-      networkDeviceId: saved.networkDeviceId ?? DEFAULT_QUERY.networkDeviceId,
-      macAddress: saved.macAddress ?? DEFAULT_QUERY.macAddress,
-      priority: saved.priority ?? DEFAULT_QUERY.priority,
-      status: saved.status ?? DEFAULT_QUERY.status,
-      limit: saved.limit ?? DEFAULT_QUERY.limit,
-      metrics: saved.metrics ?? DEFAULT_QUERY.metrics,
-      parentSiteName: saved.parentSiteName ?? DEFAULT_QUERY.parentSiteName,
-      siteName: saved.siteName ?? DEFAULT_QUERY.siteName,
-      aiDriven: saved.aiDriven ?? DEFAULT_QUERY.aiDriven,
-      isGlobal: saved.isGlobal ?? DEFAULT_QUERY.isGlobal,
-    };
-  });
-
-  // Debounced version of the filters
-  const debouncedFilters = useDebounced(filters, 400);
-
-  // Effect: Synchronize debounced state with parent query object
-  // Prevents infinite loops by tracking last signature
-  const lastSig = useRef<string>('');
-  useEffect(() => {
-    const next: CatalystQuery = {
-      ...migrateQuery(query),
-      ...debouncedFilters,
-    };
-    const sig = JSON.stringify(next);
-
-    if (sig !== lastSig.current) {
-      lastSig.current = sig;
-      onChange(next);
-      // Do NOT auto-run query; only update state.
-    }
-  }, [debouncedFilters, onChange, query]);
+  // Saved queries of older versions (v1.0.x) are migrated first, so list fields
+  // are always arrays (see migrations.ts).
+  const { filters, update, flush } = useQueryDraft({ query, onChange, onRunQuery });
+  // 'alerts' (v1.0.x and the default of new panels) is the old name of assuranceIssues.
+  const queryType: QueryType = filters.queryType === 'siteHealth' ? 'siteHealth' : 'assuranceIssues';
 
   const loadSiteOptions = async (inputValue: string) => {
     try {
@@ -147,14 +155,15 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
 
   // Render common and endpoint-specific filters
   return (
-    <div className="gf-form-group">
+    <div className="gf-form-group" onBlur={flush}>
       <InlineField label="Query Type" labelWidth={14}>
         <Select
           width={40}
           options={queryTypeOptions}
           value={queryType}
           onChange={(v: SelectableValue<QueryType>) => {
-            onChange({ ...query, queryType: v.value! });
+            update({ queryType: v.value! });
+            flush();
           }}
         />
       </InlineField>
@@ -164,16 +173,16 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
           <InlineField label="Site Type" labelWidth={14}>
             <Input
               width={40}
-              value={filters.siteType}
-              onChange={(e) => setFilters({ ...filters, siteType: e.currentTarget.value })}
+              value={filters.siteType ?? ''}
+              onChange={(e) => update({ siteType: e.currentTarget.value })}
               placeholder="e.g., BUILDING, AREA"
             />
           </InlineField>
           <InlineField label="Parent Site" labelWidth={14}>
             <Input
               width={40}
-              value={filters.parentSiteName}
-              onChange={(e) => setFilters({ ...filters, parentSiteName: e.currentTarget.value })}
+              value={filters.parentSiteName ?? ''}
+              onChange={(e) => update({ parentSiteName: e.currentTarget.value })}
               placeholder="Filter by parent site name"
             />
           </InlineField>
@@ -183,11 +192,11 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               width={40}
               loadOptions={loadSiteOptions}
               defaultOptions
-              value={filters.siteId?.map((id, index) => ({ label: filters.siteName?.[index] || id, value: id }))}
+              value={(filters.siteId ?? []).map((id, index) => ({ label: filters.siteName?.[index] || id, value: id }))}
               onChange={(v) => {
                 const siteIds = v.map((item: SelectableValue<string>) => item.value!);
                 const siteNames = v.map((item: SelectableValue<string>) => item.label!);
-                setFilters({ ...filters, siteId: siteIds, siteName: siteNames });
+                update({ siteId: siteIds, siteName: siteNames });
               }}
               isClearable
               placeholder="Select a site"
@@ -197,7 +206,7 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
             <MultiSelect
               options={siteHealthMetricOptions}
               value={filters.metrics}
-              onChange={(v) => setFilters({ ...filters, metrics: v.map((item) => item.value!) })}
+              onChange={(v) => update({ metrics: v.map((item) => item.value!) })}
             />
           </Field>
         </>
@@ -209,11 +218,11 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               width={40}
               loadOptions={loadSiteOptions}
               defaultOptions
-              value={filters.siteId?.map((id, index) => ({ label: filters.siteName?.[index] || id, value: id }))}
+              value={(filters.siteId ?? []).map((id, index) => ({ label: filters.siteName?.[index] || id, value: id }))}
               onChange={(v) => {
                 const siteIds = v.map((item: SelectableValue<string>) => item.value!);
                 const siteNames = v.map((item: SelectableValue<string>) => item.label!);
-                setFilters({ ...filters, siteId: siteIds, siteName: siteNames });
+                update({ siteId: siteIds, siteName: siteNames });
               }}
               isClearable
               placeholder="Select sites to filter"
@@ -222,16 +231,48 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
           <InlineField label="Device ID" labelWidth={14}>
             <Input
               width={40}
-              value={filters.networkDeviceId}
-              onChange={(e) => setFilters({ ...filters, networkDeviceId: e.currentTarget.value })}
+              value={filters.networkDeviceId ?? ''}
+              onChange={(e) => update({ networkDeviceId: e.currentTarget.value })}
               placeholder="Enter device UUID"
             />
           </InlineField>
+          <InlineField label="Device IP" labelWidth={14}>
+            <Input
+              width={40}
+              value={filters.networkDeviceIpAddress ?? ''}
+              onChange={(e) => update({ networkDeviceIpAddress: e.currentTarget.value })}
+              placeholder="Enter device IP address"
+            />
+          </InlineField>
+          {filters.deviceId && (
+            <InlineField
+              label="Old device"
+              labelWidth={14}
+              tooltip="Saved by an older plugin version. It is neither a device UUID nor an IP address, so it does not filter. Use Device ID or Device IP instead."
+            >
+              <Input
+                width={40}
+                value={filters.deviceId}
+                readOnly
+                addonAfter={
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      update({ deviceId: undefined });
+                      flush();
+                    }}
+                  >
+                    Remove
+                  </Button>
+                }
+              />
+            </InlineField>
+          )}
           <InlineField label="MAC Address" labelWidth={14}>
             <Input
               width={40}
-              value={filters.macAddress}
-              onChange={(e) => setFilters({ ...filters, macAddress: e.currentTarget.value })}
+              value={filters.macAddress ?? ''}
+              onChange={(e) => update({ macAddress: e.currentTarget.value })}
               placeholder="Enter MAC address"
             />
           </InlineField>
@@ -239,35 +280,37 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
             <MultiSelect
               options={PRIORITY_OPTIONS}
               value={filters.priority}
-              onChange={(v) => setFilters({ ...filters, priority: v.map((item) => item.value!) })}
+              onChange={(v) => update({ priority: v.map((item) => item.value!) })}
             />
           </Field>
           <Field label="Status">
             <MultiSelect
               options={STATUS_OPTIONS}
               value={filters.status}
-              onChange={(v) => setFilters({ ...filters, status: v.map((item) => item.value!) })}
+              onChange={(v) => update({ status: v.map((item) => item.value!) })}
             />
           </Field>
           <InlineField label="Limit" labelWidth={14}>
             <Input
               width={20}
               type="number"
-              value={filters.limit}
-              onChange={(e) => setFilters({ ...filters, limit: parseInt(e.currentTarget.value, 10) })}
+              min={1}
+              max={1000}
+              value={filters.limit ?? ''}
+              onChange={(e) => update({ limit: parseLimit(e.currentTarget.value) })}
               placeholder="100"
             />
           </InlineField>
           <Field label="AI-Driven" description="If enabled, only returns issues identified by the AI engine.">
             <Switch
               value={filters.aiDriven === true}
-              onChange={(e) => setFilters({ ...filters, aiDriven: e.currentTarget.checked })}
+              onChange={(e) => update({ aiDriven: e.currentTarget.checked })}
             />
           </Field>
           <Field label="Global Issues Only" description="If enabled, only returns issues that impact multiple sites or devices.">
             <Switch
               value={!!filters.isGlobal}
-              onChange={(e) => setFilters({ ...filters, isGlobal: e.currentTarget.checked })}
+              onChange={(e) => update({ isGlobal: e.currentTarget.checked })}
             />
           </Field>
         </>

@@ -3,28 +3,28 @@
 // All logic is handled via controlled components and Grafana's plugin API.
 import React, { ChangeEvent, useState } from 'react';
 import type { DataSourcePluginOptionsEditorProps, SelectableValue } from '@grafana/data';
-import { Field, Input, SecretInput, Switch, Select } from '@grafana/ui';
-import type { CatalystJsonData } from '../types';
+import { Alert, Field, Input, SecretInput, SecretTextArea, Switch, Select } from '@grafana/ui';
+import type { CatalystJsonData, CatalystSecureJsonData } from '../types';
 import { HelpTooltip } from './HelpTooltip';
-import { validateConfig } from '../validation';
+import { hasUserinfo, isPlainHttp, validateConfig } from '../validation';
 
-// SecureShape: Structure for secure fields (not stored in plain config)
-type SecureShape = {
-  username?: string;
-  password?: string;
-  apiToken?: string;
-};
+// firstError: message for the first problem of the config, or undefined if it is valid
+const firstError = (config: CatalystJsonData) => validateConfig(config).errors[0];
 
 // Props: Grafana passes plugin config and change handler
-type Props = DataSourcePluginOptionsEditorProps<CatalystJsonData, SecureShape>;
+type Props = DataSourcePluginOptionsEditorProps<CatalystJsonData, CatalystSecureJsonData>;
 
 // ConfigEditor main component
 export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
   // Destructure config objects for clarity
   const { jsonData, secureJsonData, secureJsonFields } = options;
   
-  // State for validation errors
-  const [validationError, setValidationError] = useState<string>();
+  // State for validation errors. A new datasource starts without an error.
+  const [validationError, setValidationError] = useState<string | undefined>(() =>
+    jsonData?.baseUrl ? firstError(jsonData) : undefined
+  );
+  // A typed URL with credentials: shown to the user, but never put into jsonData.
+  const [rejectedUrl, setRejectedUrl] = useState<string>();
 
   // setJson: Update non-secure config fields
   const setJson = (patch: Partial<CatalystJsonData>) => {
@@ -32,12 +32,7 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
     onOptionsChange({ ...options, jsonData: updated });
     
     // Validate on change
-    const validation = validateConfig(updated);
-    if (!validation.valid) {
-      setValidationError(validation.errors.join(', '));
-    } else {
-      setValidationError(undefined);
-    }
+    setValidationError(firstError(rejectedUrl === undefined ? updated : { ...updated, baseUrl: rejectedUrl }));
   };
 
   // Endpoint options for selection (Grafana Select format)
@@ -50,11 +45,17 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
   const onEndpointChange = (v: SelectableValue<string>) => setJson({ endpoint: v.value });
 
   // setSecure: Update secure config fields (username, password, token)
-  const setSecure = (patch: Partial<SecureShape>) =>
+  const setSecure = (patch: Partial<CatalystSecureJsonData>) =>
     onOptionsChange({ ...options, secureJsonData: { ...(secureJsonData ?? {}), ...patch } });
 
   // Handler: Update base URL field
-  const onBaseUrl = (e: ChangeEvent<HTMLInputElement>) => setJson({ baseUrl: e.currentTarget.value });
+  const onBaseUrl = (e: ChangeEvent<HTMLInputElement>) => {
+    const baseUrl = e.currentTarget.value;
+    const rejected = hasUserinfo(baseUrl);
+    setRejectedUrl(rejected ? baseUrl : undefined);
+    onOptionsChange({ ...options, jsonData: { ...(jsonData ?? {}), baseUrl: rejected ? '' : baseUrl } });
+    setValidationError(firstError({ ...jsonData, baseUrl }));
+  };
   // Handler: Update username field
   const onUser = (e: ChangeEvent<HTMLInputElement>) => setSecure({ username: e.currentTarget.value });
 
@@ -78,22 +79,37 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
       secureJsonData: { ...(options.secureJsonData ?? {}), apiToken: '' },
     });
 
+  // Handler: Reset CA certificate (marks as not configured)
+  const onResetCACert = () =>
+    onOptionsChange({
+      ...options,
+      secureJsonFields: { ...(options.secureJsonFields ?? {}), tlsCACert: false },
+      secureJsonData: { ...(options.secureJsonData ?? {}), tlsCACert: '' },
+    });
+
+  const baseUrlText = rejectedUrl ?? jsonData?.baseUrl ?? '';
+  const caCert = secureJsonData?.tlsCACert ?? '';
+  const caCertInvalid = caCert.trim() !== '' && !caCert.includes('-----BEGIN CERTIFICATE-----');
+
   // Render: Form fields for all config options
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* Display validation errors if any */}
       {validationError && (
-        <div
-          style={{
-            padding: '8px 12px',
-            backgroundColor: '#f44336',
-            color: 'white',
-            borderRadius: '4px',
-            marginBottom: '8px',
-          }}
-        >
-          ⚠️ Configuration Error: {validationError}
-        </div>
+        <Alert severity="error" title="Configuration Error">
+          {validationError}
+        </Alert>
+      )}
+      {jsonData?.allowInsecureHttp && isPlainHttp(baseUrlText) && (
+        <Alert severity="warning" title="Connection is not encrypted">
+          The username, password and token are sent in clear text over http://. Anyone on the network path can read them.
+        </Alert>
+      )}
+      {jsonData?.insecureSkipVerify && (
+        <Alert severity="warning" title="TLS certificate is not verified">
+          Anyone on the network path can pose as Catalyst Center and read the credentials. For an appliance with a
+          private CA, use &quot;Verify with CA certificate&quot; instead.
+        </Alert>
       )}
 
       {/* Endpoint selection dropdown (Grafana Select) */}
@@ -121,22 +137,76 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
             Catalyst Base URL
             <HelpTooltip
               content="The base URL of your Cisco Catalyst Center instance. Include any proxy prefixes. Example: https://catalyst.example.com"
-              link="https://github.com/extkljajicm/grafana-catalyst-datasource#configuration"
+              link="https://github.com/kljama/grafana-catalyst-datasource#configuration"
             />
           </span>
         }
         description="https://<host> . Proxy prefixes before /dna are preserved."
         invalid={validationError?.includes('Base URL')}
-        error={validationError?.includes('Base URL') ? 'Invalid Base URL format' : undefined}
+        error={validationError?.includes('not a valid URL') ? 'Invalid Base URL format' : undefined}
       >
         <Input
-          value={jsonData?.baseUrl ?? ''}
+          value={baseUrlText}
           onChange={onBaseUrl}
           placeholder="https://catalyst.example.com"
           width={60}
           invalid={validationError?.includes('Base URL')}
         />
       </Field>
+
+      {/* Opt-in for http:// (ADR-0003) */}
+      <Field
+        label="Allow unencrypted HTTP"
+        description="Needed for an http:// base URL. Credentials are then sent in clear text."
+      >
+        <Switch
+          value={!!jsonData?.allowInsecureHttp}
+          onChange={(e) => setJson({ allowInsecureHttp: e.currentTarget.checked })}
+        />
+      </Field>
+
+      {/* Verified TLS with a private CA (ADR-0005) */}
+      <Field
+        label="Verify with CA certificate"
+        description="For an appliance whose certificate comes from a private CA or is self-signed."
+      >
+        <Switch
+          value={!!jsonData?.tlsAuthWithCACert}
+          onChange={(e) => setJson({ tlsAuthWithCACert: e.currentTarget.checked })}
+        />
+      </Field>
+      {jsonData?.tlsAuthWithCACert && (
+        <>
+          <Field
+            label="CA certificate"
+            description="One or more certificates in PEM format. A Catalyst Center with its factory certificate also needs the TLS server name below, otherwise the connection fails with a host name mismatch."
+            invalid={caCertInvalid}
+            error={caCertInvalid ? 'Must begin with -----BEGIN CERTIFICATE-----' : undefined}
+          >
+            <SecretTextArea
+              isConfigured={!!secureJsonFields?.tlsCACert}
+              value={caCert}
+              onChange={(e) => setSecure({ tlsCACert: e.currentTarget.value })}
+              onReset={onResetCACert}
+              placeholder="-----BEGIN CERTIFICATE-----"
+              rows={6}
+              cols={60}
+            />
+          </Field>
+          {/* The Grafana SDK reads serverName only together with tlsAuthWithCACert. */}
+          <Field
+            label="TLS server name"
+            description="Name in the server certificate, if it differs from the host in the base URL. The usual factory default is dragonfly-kong-frontend; verifying that certificate needs both this name and the CA certificate."
+          >
+            <Input
+              value={jsonData?.serverName ?? ''}
+              onChange={(e) => setJson({ serverName: e.currentTarget.value })}
+              placeholder="catalyst.internal"
+              width={40}
+            />
+          </Field>
+        </>
+      )}
 
       {/* TLS verification toggle */}
       <Field

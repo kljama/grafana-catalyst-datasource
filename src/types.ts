@@ -23,6 +23,8 @@ export interface CatalystQuery extends DataQuery {
   priority?: CatalystPriority[];
   status?: CatalystIssueStatus[];
   networkDeviceId?: string;
+  /** Management IP of the device; also holds the IP that v1.0.x saved in deviceId. */
+  networkDeviceIpAddress?: string;
   macAddress?: string;
   siteId?: string[];
   issueName?: string;
@@ -93,6 +95,18 @@ export interface CatalystJsonData extends DataSourceJsonData {
    * This is intended for development or lab environments with self-signed certs.
    */
   insecureSkipVerify?: boolean;
+
+  /**
+   * Must be true for an http:// base URL. Credentials and tokens are then sent
+   * in clear text. Default: false.
+   */
+  allowInsecureHttp?: boolean;
+
+  /** If true, the certificate is verified against secureJsonData.tlsCACert. */
+  tlsAuthWithCACert?: boolean;
+
+  /** Name expected in the server certificate, if it differs from the host in baseUrl. */
+  serverName?: string;
 }
 
 /**
@@ -108,6 +122,8 @@ export interface CatalystSecureJsonData {
    * username/password authentication flow.
    */
   apiToken?: string;
+  /** CA certificate(s) in PEM format, used when jsonData.tlsAuthWithCACert is true. */
+  tlsCACert?: string;
 }
 
 /**
