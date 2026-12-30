@@ -385,7 +385,7 @@ func TestDatasource_CallResource_Issues(t *testing.T) {
 		PluginContext: backend.PluginContext{
 			DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{
 				UID:      "test-instance-issues",
-				JSONData: json.RawMessage(fmt.Sprintf(`{"baseUrl": %q}`, server.URL)),
+				JSONData: json.RawMessage(fmt.Sprintf(`{"baseUrl": %q, "allowInsecureHttp": true}`, server.URL)),
 				DecryptedSecureJSONData: map[string]string{
 					"username": "user",
 					"password": "pass",
@@ -435,7 +435,7 @@ func TestDatasource_CallResource_Sites(t *testing.T) {
 		PluginContext: backend.PluginContext{
 			DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{
 				UID:      "test-instance-sites",
-				JSONData: json.RawMessage(fmt.Sprintf(`{"baseUrl": %q}`, server.URL)),
+				JSONData: json.RawMessage(fmt.Sprintf(`{"baseUrl": %q, "allowInsecureHttp": true}`, server.URL)),
 				DecryptedSecureJSONData: map[string]string{
 					"username": "user",
 					"password": "pass",

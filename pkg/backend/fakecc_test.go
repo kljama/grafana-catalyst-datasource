@@ -174,7 +174,7 @@ func (f *fakeCC) URL() string { return f.srv.URL + f.Prefix }
 
 // settings returns datasource instance settings pointing at the fake.
 func (f *fakeCC) settings(uid string) *backend.DataSourceInstanceSettings {
-	jd, _ := json.Marshal(map[string]any{"baseUrl": f.URL()})
+	jd, _ := json.Marshal(map[string]any{"baseUrl": f.URL(), "allowInsecureHttp": true})
 	return &backend.DataSourceInstanceSettings{
 		UID:      uid,
 		JSONData: jd,

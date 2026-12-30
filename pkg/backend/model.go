@@ -2,129 +2,15 @@ package backend
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 )
-
-// InstanceSettings holds the configuration for a single instance of the datasource.
-// This includes the base URL for the Catalyst Center API and connection-specific
-// settings like TLS verification and credentials.
-type InstanceSettings struct {
-	// BaseURL is the root URL of the Catalyst Center API.
-	// Example: https://catalyst.example.com
-	BaseURL string
-	// InsecureSkipVerify allows the user to disable TLS certificate verification.
-	// This should only be used in development or for self-signed certificates.
-	InsecureSkipVerify bool
-	// Username for API authentication.
-	Username string
-	// Password for API authentication.
-	Password string
-	// APIToken allows for manual override of the token, bypassing username/password auth.
-	APIToken string
-}
-
-// ParseInstanceSettings unmarshals and validates the datasource instance settings
-// from the Grafana plugin context.
-func ParseInstanceSettings(jsonData json.RawMessage, secureData map[string]string) (*InstanceSettings, error) {
-	var jd struct {
-		BaseURL            string `json:"baseUrl"`
-		InsecureSkipVerify bool   `json:"insecureSkipVerify"`
-	}
-	_ = json.Unmarshal(jsonData, &jd)
-
-	s := &InstanceSettings{
-		BaseURL:            strings.TrimRight(jd.BaseURL, "/"),
-		InsecureSkipVerify: jd.InsecureSkipVerify,
-		Username:           secureData["username"],
-		Password:           secureData["password"],
-		APIToken:           secureData["apiToken"],
-	}
-	return s, nil
-}
-
-// dnacPrefix extracts any reverse-proxy prefix that appears BEFORE the /dna path segment.
-// This is crucial for ensuring API calls are correctly routed when Catalyst Center
-// is behind a reverse proxy.
-// Example:
-//
-//	"/proxy/dnac/dna/intent/api/v1" -> "/proxy/dnac"
-//	"/dna/intent/api/v1"            -> ""
-//	"/something" (no /dna)          -> ""
-func dnacPrefix(p string) string {
-	if p == "" {
-		return ""
-	}
-	segs := strings.Split(p, "/")
-	idx := -1
-	for i, s := range segs {
-		if s == "dna" {
-			idx = i
-			break
-		}
-	}
-	if idx == -1 {
-		return ""
-	}
-	prefix := strings.Join(segs[:idx], "/")
-	if prefix != "" && !strings.HasPrefix(prefix, "/") {
-		prefix = "/" + prefix
-	}
-	return strings.TrimRight(prefix, "/")
-}
-
-// TokenURL constructs the full URL for the authentication token endpoint,
-// preserving any reverse proxy prefix from the base URL.
-// It always points to <prefix>/dna/system/api/v1/auth/token.
-func TokenURL(base string) (string, error) {
-	u, err := url.Parse(base)
-	if err != nil {
-		return "", err
-	}
-	prefix := dnacPrefix(u.Path)
-	u.Path = prefix + "/dna/system/api/v1/auth/token"
-	u.RawQuery = ""
-	u.Fragment = ""
-	return u.String(), nil
-}
-
-// IssuesURL constructs the full URL for the issues/alerts endpoint,
-// preserving any reverse proxy prefix.
-// It always points to <prefix>/dna/data/api/v1/assuranceIssues.
-func IssuesURL(base string) (string, error) {
-	u, err := url.Parse(base)
-	if err != nil {
-		return "", err
-	}
-	prefix := dnacPrefix(u.Path)
-	u.Path = prefix + "/dna/data/api/v1/assuranceIssues"
-	u.RawQuery = ""
-	u.Fragment = ""
-	return u.String(), nil
-}
-
-// SiteURL constructs the full URL for the site list endpoint,
-// preserving any reverse proxy prefix.
-// It always points to <prefix>/dna/intent/api/v1/sites. The older
-// /dna/intent/api/v2/site is deprecated since Catalyst Center 2.3.7.6 and
-// answers 502 on 3.1.6 systems.
-func SiteURL(base string) (string, error) {
-	u, err := url.Parse(base)
-	if err != nil {
-		return "", err
-	}
-	prefix := dnacPrefix(u.Path)
-	u.Path = prefix + "/dna/intent/api/v1/sites"
-	u.RawQuery = ""
-	u.Fragment = ""
-	return u.String(), nil
-}
 
 // StringList is a list of strings that also accepts the shapes older query
 // editors saved: a single string ("x" becomes ["x"]), an empty string or null
@@ -156,7 +42,7 @@ func (l *StringList) UnmarshalJSON(b []byte) error {
 		case float64:
 			s = strconv.FormatFloat(v, 'f', -1, 64)
 		default:
-			return fmt.Errorf("expected a string or a list of strings, got %s", string(b))
+			return errors.New("expected a string or a list of strings")
 		}
 		if s != "" {
 			out = append(out, s)
