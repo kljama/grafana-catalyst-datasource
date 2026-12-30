@@ -7,6 +7,8 @@ import {
   CatalystJsonData,
   CatalystPriority,
   CatalystIssueStatus,
+  DEFAULT_ISSUE_LIMIT,
+  MAX_ISSUE_LIMIT,
   QueryType,
 } from '../types';
 import { migrateQuery } from '../migrations';
@@ -212,7 +214,7 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
         </>
       ) : (
         <>
-          <InlineField label="Site" labelWidth={14}>
+          <InlineField label="Site" labelWidth={14} tooltip="Includes all sites below the selected site. Global shows all issues.">
             <AsyncSelect
               isMulti
               width={40}
@@ -295,10 +297,10 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               width={20}
               type="number"
               min={1}
-              max={1000}
+              max={MAX_ISSUE_LIMIT}
               value={filters.limit ?? ''}
               onChange={(e) => update({ limit: parseLimit(e.currentTarget.value) })}
-              placeholder="100"
+              placeholder={String(DEFAULT_ISSUE_LIMIT)}
             />
           </InlineField>
           <Field label="AI-Driven" description="If enabled, only returns issues identified by the AI engine.">

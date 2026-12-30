@@ -44,6 +44,7 @@ export function toStringList(value: unknown): string[] {
  *   reports them and the query editor lets the user remove them.
  * - aiDriven 'true' becomes true. 'false' stays the string 'false', which means
  *   "only non-AI issues" and differs from the switch's false ("no filter").
+ * - limit: a number, or absent if the saved value is none.
  */
 export function migrateQuery(query: CatalystQuery): CatalystQuery {
   const q: Record<string, unknown> = { ...query };
@@ -77,6 +78,16 @@ export function migrateQuery(query: CatalystQuery): CatalystQuery {
       q.networkDeviceIpAddress = deviceId;
     }
     delete q.deviceId;
+  }
+
+  // The backend expects a number. Without one it uses the default.
+  if ('limit' in q) {
+    const limit = typeof q.limit === 'string' ? parseInt(q.limit, 10) : q.limit;
+    if (typeof limit === 'number' && Number.isFinite(limit)) {
+      q.limit = Math.trunc(limit);
+    } else {
+      delete q.limit;
+    }
   }
 
   if (q.aiDriven === 'true') {

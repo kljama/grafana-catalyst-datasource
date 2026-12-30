@@ -45,12 +45,16 @@ export interface CatalystQuery extends DataQuery {
   deviceId?: string;
 }
 
+/** Issues of a query without a limit, and the most per query. Same values as in pkg/backend/limits.go. */
+export const DEFAULT_ISSUE_LIMIT = 100;
+export const MAX_ISSUE_LIMIT = 1000;
+
 /**
  * Defines the default values for a new query in the query editor.
  */
 export const DEFAULT_QUERY: Partial<CatalystQuery> = {
   queryType: 'assuranceIssues',
-  limit: 100,
+  limit: DEFAULT_ISSUE_LIMIT,
   priority: [],
   status: [],
   networkDeviceId: '',

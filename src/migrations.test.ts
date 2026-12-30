@@ -1,6 +1,8 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { migrateQuery, toStringList } from './migrations';
 import { loadQueryFixtures } from './__fixtures__/queries';
-import type { CatalystQuery } from './types';
+import { DEFAULT_ISSUE_LIMIT, DEFAULT_QUERY, MAX_ISSUE_LIMIT, type CatalystQuery } from './types';
 
 const fixtures = Object.fromEntries(loadQueryFixtures().map((f) => [f.name, f.query as unknown as CatalystQuery]));
 const DEVICE_UUID = '00000000-0000-4000-8000-000000000101';
@@ -92,6 +94,28 @@ describe('migrateQuery', () => {
   it("converts aiDriven 'true' and keeps the explicit 'false'", () => {
     expect(migrateQuery(fixtures['v1x-aidriven-true']).aiDriven).toBe(true);
     expect(migrateQuery(fixtures['v1x-aidriven-false']).aiDriven).toBe('false');
+  });
+
+  it.each([
+    [25, 25],
+    [5000, 5000], // the backend reduces it and shows a notice
+    ['50', 50],
+    [25.5, 25],
+    [null, undefined], // NaN of an emptied input, as saved by older versions
+    [NaN, undefined],
+    ['', undefined],
+    ['$limit', undefined],
+  ])('limit %p becomes %p', (saved, limit) => {
+    const q = migrateQuery({ refId: 'A', queryType: 'alerts', limit: saved } as any);
+    expect(q.limit).toBe(limit);
+    expect('limit' in q).toBe(limit !== undefined);
+  });
+
+  it('uses the same limits as the backend', () => {
+    const go = readFileSync(join(__dirname, '../pkg/backend/limits.go'), 'utf8');
+    expect(/\bdefaultIssueLimit\s*=\s*(\d+)/.exec(go)?.[1]).toBe(String(DEFAULT_ISSUE_LIMIT));
+    expect(/\bmaxIssueLimit\s*=\s*(\d+)/.exec(go)?.[1]).toBe(String(MAX_ISSUE_LIMIT));
+    expect(DEFAULT_QUERY.limit).toBe(DEFAULT_ISSUE_LIMIT);
   });
 
   it('does not modify its input', () => {
