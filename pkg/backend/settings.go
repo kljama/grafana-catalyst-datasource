@@ -3,8 +3,11 @@ package backend
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -27,6 +30,93 @@ type InstanceSettings struct {
 	Password string
 	// APIToken allows for manual override of the token, bypassing username/password auth.
 	APIToken string
+	// sdkSettings are the checked settings for the plugin SDK.
+	sdkSettings json.RawMessage
+}
+
+// settingKinds are the settings in jsonData that this plugin or the SDK reads,
+// and what they must be. The SDK panics if a text has another type.
+var settingKinds = map[string]string{
+	"baseUrl":            "a text",
+	"insecureSkipVerify": "true or false",
+	"allowInsecureHttp":  "true or false",
+
+	// Read by the SDK and used by this plugin.
+	"tlsAuthWithCACert":         "true or false",
+	"serverName":                "a text",
+	"tlsAuth":                   "true or false",
+	"enableSecureSocksProxy":    "true or false",
+	"secureSocksProxyUsername":  "a text",
+	"timeout":                   "a number",
+	"dialTimeout":               "a number",
+	"keepAlive":                 "a number",
+	"httpKeepAlive":             "a number",
+	"httpTLSHandshakeTimeout":   "a number",
+	"httpExpectContinueTimeout": "a number",
+	"httpMaxConnsPerHost":       "a number",
+	"httpMaxIdleConns":          "a number",
+	"httpMaxIdleConnsPerHost":   "a number",
+	"httpIdleConnTimeout":       "a number",
+
+	// Read by the SDK, without effect in this plugin.
+	"access":             "a text",
+	"url":                "a text",
+	"tlsSkipVerify":      "true or false",
+	"basicAuth":          "true or false",
+	"basicAuthUser":      "a text",
+	"sigV4Auth":          "true or false",
+	"sigV4Region":        "a text",
+	"sigV4AssumeRoleArn": "a text",
+	"sigV4AuthType":      "a text",
+	"sigV4ExternalId":    "a text",
+	"sigV4Profile":       "a text",
+}
+
+// readSettings returns the known settings. Names are compared exactly:
+// encoding/json would also accept INSECURESKIPVERIFY, which the editor does not
+// show. null counts as not set. The error for a wrong type names the setting, not
+// its value; the correct settings are returned with it.
+func readSettings(jsonData json.RawMessage) (map[string]any, error) {
+	known := map[string]any{}
+	if len(jsonData) == 0 {
+		return known, nil
+	}
+	var all map[string]any
+	if err := json.Unmarshal(jsonData, &all); err != nil {
+		return nil, errSettingsInvalid
+	}
+	var wrong error
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		want, isKnown := settingKinds[name]
+		if strings.HasPrefix(name, "httpHeaderName") {
+			want, isKnown = "a text", true
+		}
+		value := all[name]
+		if !isKnown || value == nil {
+			continue
+		}
+		var is string
+		switch value.(type) {
+		case string:
+			is = "a text"
+		case bool:
+			is = "true or false"
+		case float64:
+			is = "a number"
+		}
+		if is == want {
+			known[name] = value
+			continue
+		}
+		if wrong == nil {
+			about := ""
+			if name == "insecureSkipVerify" {
+				about = " (skips the check of the TLS certificate)"
+			}
+			wrong = fmt.Errorf("the data source setting jsonData.%s%s must be %s", name, about, want)
+		}
+	}
+	return known, wrong
 }
 
 // Messages for settings errors. They are fixed texts on purpose: the base URL
@@ -44,40 +134,43 @@ var (
 // ParseInstanceSettings unmarshals and validates the datasource instance settings
 // from the Grafana plugin context.
 func ParseInstanceSettings(jsonData json.RawMessage, secureData map[string]string) (*InstanceSettings, error) {
-	var jd struct {
-		BaseURL            string `json:"baseUrl"`
-		InsecureSkipVerify bool   `json:"insecureSkipVerify"`
-		AllowInsecureHTTP  bool   `json:"allowInsecureHttp"`
-		TLSAuthWithCACert  bool   `json:"tlsAuthWithCACert"`
+	known, wrongType := readSettings(jsonData)
+	if known == nil {
+		return nil, wrongType
 	}
-	if len(jsonData) > 0 {
-		// A field of the wrong type keeps its zero value, which is always the
-		// secure one; the other fields are still read.
-		var wrongType *json.UnmarshalTypeError
-		if err := json.Unmarshal(jsonData, &jd); err != nil && !errors.As(err, &wrongType) {
-			return nil, errSettingsInvalid
-		}
-	}
-
+	baseURL, _ := known["baseUrl"].(string)
+	skipVerify, _ := known["insecureSkipVerify"].(bool)
+	allowHTTP, _ := known["allowInsecureHttp"].(bool)
+	withCACert, _ := known["tlsAuthWithCACert"].(bool)
 	s := &InstanceSettings{
-		BaseURL:            strings.TrimRight(strings.TrimSpace(jd.BaseURL), "/"),
-		InsecureSkipVerify: jd.InsecureSkipVerify,
-		AllowInsecureHTTP:  jd.AllowInsecureHTTP,
+		BaseURL:            strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		InsecureSkipVerify: skipVerify,
+		AllowInsecureHTTP:  allowHTTP,
 		Username:           secureData["username"],
 		Password:           secureData["password"],
 		APIToken:           strings.TrimSpace(secureData["apiToken"]),
 	}
-	if err := validateBaseURL(s.BaseURL, s.AllowInsecureHTTP); err != nil {
+	err := validateBaseURL(s.BaseURL, s.AllowInsecureHTTP)
+	if wrongType != nil {
+		if errors.Is(err, errBaseURLHTTP) {
+			return nil, fmt.Errorf("%w; %w", wrongType, err)
+		}
+		return nil, wrongType
+	}
+	if err != nil {
 		return nil, err
 	}
 	// Without this check the SDK would quietly use the system roots.
-	if jd.TLSAuthWithCACert && strings.TrimSpace(secureData["tlsCACert"]) == "" {
+	if withCACert && strings.TrimSpace(secureData["tlsCACert"]) == "" {
 		return nil, errCACertMissing
 	}
 	for _, c := range []byte(s.APIToken) {
 		if c < 0x20 || c == 0x7f {
 			return nil, errAPITokenInvalid
 		}
+	}
+	if s.sdkSettings, err = json.Marshal(known); err != nil {
+		return nil, errSettingsInvalid
 	}
 	return s, nil
 }
@@ -90,7 +183,9 @@ func validateBaseURL(base string, allowHTTP bool) error {
 	if err != nil {
 		return errBaseURLInvalid
 	}
-	if u.User != nil {
+	// "https://admin:12/3@host" is a password with a slash, not host "admin" with
+	// port 12. An "@" in the path is accepted only without a port.
+	if u.User != nil || (u.Port() != "" && strings.Contains(base, "@")) {
 		return errBaseURLUserinfo
 	}
 	if (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {

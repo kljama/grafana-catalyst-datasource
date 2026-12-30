@@ -143,3 +143,15 @@ func TestSec_R1_DiagnosticsCaptureCarriesNoSecret(t *testing.T) {
 }
 
 var tokenOnly = map[string]string{"apiToken": "t"}
+
+// A panic would reach the user as "panic triggered: ..." and hide the cause.
+func TestSec_R8_WrongTypeIsAnErrorInTheSDKChain(t *testing.T) {
+	conn := sdkChain(t)
+	pc := secPC(1, 1, "u", "https://h", false, tokenOnly)
+	pc.DataSourceInstanceSettings.JSONData = []byte(`{"baseUrl":"https://h","access":1}`)
+	for call, answer := range chainAnswers(t, conn, pc, "X-None") {
+		if strings.Contains(answer, "panic") || !strings.Contains(answer, `jsonData.access must be a text`) {
+			t.Errorf("%s: %q", call, answer)
+		}
+	}
+}

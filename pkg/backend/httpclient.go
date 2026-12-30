@@ -19,6 +19,7 @@ import (
 // tlsAuthWithCACert, tlsCACert and serverName (ADR-0005). It also returns the
 // transport, because the SDK's wrapper cannot close idle connections.
 func newHTTPClient(ctx context.Context, ds backend.DataSourceInstanceSettings, s *InstanceSettings) (*http.Client, *http.Transport, error) {
+	ds.JSONData = s.sdkSettings // a copy: ds is passed by value
 	opts, err := ds.HTTPClientOptions(ctx)
 	if err != nil {
 		return nil, nil, errors.New("the HTTP settings of the data source are not valid")
