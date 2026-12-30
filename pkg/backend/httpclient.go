@@ -114,6 +114,6 @@ func shared(ctx context.Context, api string, g *singleflight.Group, key string, 
 	case r := <-ch:
 		return r.Err
 	case <-ctx.Done():
-		return &apiError{api: api, msg: "did not answer in time", cause: ctx.Err()}
+		return &apiError{api: api, msg: "did not answer in time", cause: ctx.Err(), unsent: true}
 	}
 }

@@ -10,9 +10,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	log "github.com/grafana/grafana-plugin-sdk-go/backend/log"
@@ -42,6 +44,13 @@ type apiError struct {
 	code   string // numeric errorCode of the answer, if any
 	msg    string // explanation by this plugin
 	cause  error
+	unsent bool // the server did not get this request
+}
+
+// wasSent reports whether err comes from a request that reached the network.
+func wasSent(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && !ae.unsent
 }
 
 func (e *apiError) Error() string {
@@ -80,20 +89,28 @@ type response struct {
 }
 
 // send performs one request and reads the whole body. It does not retry and
-// does not judge the status code.
+// does not judge the status code. A login needs no slot: slow requests would delay
+// it until it times out. Logins are shared, so there are never many at once.
 func (u *upstream) send(api string, req *http.Request) (*response, error) {
-	ctx := req.Context()
-	select {
-	case u.slots <- struct{}{}:
-		defer func() { <-u.slots }()
-	case <-ctx.Done():
-		return nil, transportError(api, req, ctx.Err())
+	var sent atomic.Bool
+	fail := func(err error) (*response, error) {
+		return nil, transportError(api, req, err, !sent.Load())
+	}
+	if api != apiToken {
+		select {
+		case u.slots <- struct{}{}:
+			defer func() { <-u.slots }()
+		case <-req.Context().Done():
+			return fail(req.Context().Err())
+		}
 	}
 
 	start := time.Now()
-	resp, err := u.http.Do(req)
+	resp, err := u.http.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteHeaders: func() { sent.Store(true) },
+	})))
 	if err != nil {
-		return nil, transportError(api, req, err)
+		return fail(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -104,7 +121,7 @@ func (u *upstream) send(api string, req *http.Request) (*response, error) {
 		return nil, tooLargeError(api)
 	}
 	if err != nil {
-		return nil, transportError(api, req, err)
+		return fail(err)
 	}
 	log.DefaultLogger.Debug("Catalyst Center request", "api", api, "path", req.URL.Path, "status", resp.StatusCode, "bytes", len(body), "duration", time.Since(start).String())
 	return &response{status: resp.StatusCode, header: resp.Header, body: body}, nil
@@ -116,8 +133,8 @@ func tooLargeError(api string) error {
 
 // transportError turns a failure without a usable HTTP answer into an apiError
 // and logs it. The original error can contain the full URL or text of the other
-// side, so users only see the category.
-func transportError(api string, req *http.Request, err error) error {
+// side, so users only see the category. unsent: the server did not get the request.
+func transportError(api string, req *http.Request, err error, unsent bool) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err // without method and URL
@@ -162,7 +179,7 @@ func transportError(api string, req *http.Request, err error) error {
 	} else {
 		log.DefaultLogger.Warn("Catalyst Center request failed", args...)
 	}
-	return &apiError{api: api, msg: msg, cause: err}
+	return &apiError{api: api, msg: msg, cause: err, unsent: unsent}
 }
 
 // statusError builds the error for a non-2xx answer. An excerpt of the body goes
@@ -248,7 +265,8 @@ func numericErrorCode(body []byte) string {
 }
 
 // get sends an authenticated GET and returns the 2xx answer.
-//   - 401: log in again and retry once. A manual API token cannot be renewed.
+//   - 401: log in again and retry once. A manual API token cannot be renewed. If
+//     that does not help, only this API is blocked for a while (see tokenSource).
 //   - 429: retry once if Retry-After is short enough.
 //   - 403 and everything else: no retry. A new login does not add permissions.
 func (c *Client) get(ctx context.Context, api, endpoint string, params url.Values) (*response, error) {
@@ -261,9 +279,12 @@ func (c *Client) get(ctx context.Context, api, endpoint string, params url.Value
 		if err != nil {
 			return nil, err
 		}
+		if err := c.tokens.Rejection(api, token); err != nil {
+			return nil, err
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
-			return nil, &apiError{api: api, msg: "request could not be built; check the base URL"}
+			return nil, &apiError{api: api, unsent: true, msg: "request could not be built; check the base URL"}
 		}
 		req.Header.Set("X-Auth-Token", token)
 		req.Header.Set("Accept", "application/json")
@@ -273,14 +294,18 @@ func (c *Client) get(ctx context.Context, api, endpoint string, params url.Value
 			return nil, err
 		}
 		if resp.status >= 200 && resp.status < 300 {
+			c.tokens.Accept(token)
 			return resp, nil
 		}
 
 		if resp.status == http.StatusUnauthorized && !c.tokens.manual() && !renewed {
-			renewed = true
-			log.DefaultLogger.Debug("Token was rejected, logging in again", "api", api)
-			c.tokens.Invalidate(token)
-			continue
+			log.DefaultLogger.Debug("Token was rejected", "api", api)
+			if renewed, err = c.tokens.Renew(ctx, token); err != nil {
+				return nil, err
+			}
+			if renewed {
+				continue
+			}
 		}
 		var wait time.Duration
 		if resp.status == http.StatusTooManyRequests {
@@ -299,8 +324,8 @@ func (c *Client) get(ctx context.Context, api, endpoint string, params url.Value
 		case resp.status == http.StatusUnauthorized && c.tokens.manual():
 			e.msg = "the API token was rejected or has expired (tokens are valid for 60 minutes)"
 		case resp.status == http.StatusUnauthorized:
-			e.msg = "the token was rejected right after the login"
-			c.tokens.Reject(token, e)
+			e.msg = "the token was rejected although the login works; check the role of the account in Catalyst Center"
+			c.tokens.Reject(api, token, e)
 		case resp.status == http.StatusTooManyRequests:
 			e.msg = "Catalyst Center rate limit reached"
 			if wait > 0 {

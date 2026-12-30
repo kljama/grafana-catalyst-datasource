@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -84,9 +85,14 @@ func (st *SiteTranslator) load(ctx context.Context) error {
 	}
 	sites, incomplete, err := st.client.fetchSites(ctx)
 	if err != nil {
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		st.failure, st.failedUntil = err, time.Now().Add(failureCacheTime)
+		// Remember only answers of the site list API. The token source remembers
+		// failed logins by itself, and other failures sent nothing.
+		var ae *apiError
+		if errors.As(err, &ae) && ae.api == apiSites && !ae.unsent {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			st.failure, st.failedUntil = err, time.Now().Add(failureCacheTime)
+		}
 		return err
 	}
 

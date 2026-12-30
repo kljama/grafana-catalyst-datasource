@@ -29,8 +29,10 @@ const (
 	requestTimeout   = 30 * time.Second // one HTTP request
 	queryTimeout     = 2 * time.Minute  // one query with all its pages
 	siteListTimeout  = 2 * time.Minute  // one refresh of the site list
-	failureCacheTime = 30 * time.Second // failed login, failed site list
+	failureCacheTime = 30 * time.Second // failed login, rejected token, failed site list
 	maxRetryAfter    = 10 * time.Second // longest wait after a 429
+
+	healthLoginInterval = 10 * time.Second // time between two logins of the health check
 
 	maxLogExcerpt = 200 // characters of an upstream body in the DEBUG log
 

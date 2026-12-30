@@ -366,3 +366,30 @@ func TestRev_CaseVariantTurnsVerificationOff(t *testing.T) {
 		t.Error("jsonData.insecureSkipVerify is false, a second key in another case turns verification off")
 	}
 }
+func TestRev_401OfOneAPIBlocksOthers(t *testing.T) {
+	cc := newFakeCC(t)
+	cc.SetStatus(epSiteHealthV1, 401)
+	ds, pc, ctx := NewDatasource(), cc.pluginContext("u"), context.Background()
+	if e := secQuery(ctx, ds, pc, `{}`).Error; e != nil {
+		t.Fatal(e)
+	}
+	e := secQuery(ctx, ds, pc, `{"queryType":"siteHealth","siteType":"AREA"}`).Error
+	t.Logf("site health: %v", e)
+	if e := secQuery(ctx, ds, pc, `{}`).Error; e != nil {
+		t.Errorf("issues panel fails although its API works: %v", e)
+	}
+	if h, _ := ds.CheckHealth(ctx, &backend.CheckHealthRequest{PluginContext: pc}); h.Status != backend.HealthStatusOk {
+		t.Errorf("Save & test fails: %s", h.Message)
+	}
+}
+
+func TestRev_HealthCheckLoginsUnbounded(t *testing.T) {
+	cc := newFakeCC(t)
+	ds, pc := NewDatasource(), cc.pluginContext("u")
+	for i := 0; i < 30; i++ {
+		_, _ = ds.CheckHealth(context.Background(), &backend.CheckHealthRequest{PluginContext: pc})
+	}
+	if n := len(cc.Requests(epToken)); n > 5 {
+		t.Errorf("30 health checks: %d logins and %d issue requests", n, len(cc.Requests(epIssues)))
+	}
+}

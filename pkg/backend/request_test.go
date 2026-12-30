@@ -724,6 +724,7 @@ func TestHealth_WrongPasswordAfterGoodLogin(t *testing.T) {
 		t.Fatalf("health: %s", h.Message)
 	}
 	f.Password = "changed"
+	sourceOf(t, ds, pc).passTime(healthLoginInterval + time.Second) // see TestSec_R6
 	if h := health(t, ds, pc); h.Status != backend.HealthStatusError || !strings.Contains(h.Message, "check the user name and password") {
 		t.Errorf("the check passes with a cached token: %s", h.Message)
 	}

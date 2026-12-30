@@ -24,11 +24,15 @@ const (
 	minTokenTTL     = 5 * time.Minute
 )
 
-var errNoCredentials = &apiError{api: apiToken, msg: "cannot be used: no username/password provided; cannot obtain token"}
+var errNoCredentials = &apiError{api: apiToken, unsent: true, msg: "cannot be used: no username/password provided; cannot obtain token"}
 
 // tokenSource provides the authentication token of one datasource instance.
 // Concurrent callers share one login, and a failed login is not repeated for
 // failureCacheTime, so that a wrong password cannot lock the account.
+//
+// A 401 of one API does not say that the token is bad: the account may lack a role
+// for that API. The token stays in use for the other APIs, and only the API that
+// refused it is not asked again for failureCacheTime.
 type tokenSource struct {
 	settings *InstanceSettings
 	up       *upstream
@@ -37,12 +41,23 @@ type tokenSource struct {
 	mu          sync.Mutex
 	token       string
 	expiresAt   time.Time
-	failure     error
+	failure     error // of the last login
 	failedUntil time.Time
+	rejected    map[string]rejection // by API
+	renewedAt   time.Time            // last login because of a 401
+	checkedAt   time.Time            // last good login of a health check
+	unproven    bool                 // token comes from a health check, no API has accepted it yet
+}
+
+// rejection is a 401 for a token that could not be renewed.
+type rejection struct {
+	token string
+	err   error
+	until time.Time
 }
 
 func newTokenSource(settings *InstanceSettings, up *upstream) *tokenSource {
-	return &tokenSource{settings: settings, up: up}
+	return &tokenSource{settings: settings, up: up, rejected: map[string]rejection{}}
 }
 
 // manual reports whether the user configured a fixed API token. It cannot be renewed.
@@ -57,39 +72,89 @@ func (ts *tokenSource) Get(ctx context.Context) (string, error) {
 	if tok, err := ts.cached(); tok != "" || err != nil {
 		return tok, err
 	}
-	return ts.wait(ctx, "login", func(ctx context.Context) error {
+	err := shared(ctx, apiToken, &ts.group, "login", requestTimeout, func(ctx context.Context) error {
 		// Another login may have finished since the caller looked.
 		if tok, err := ts.cached(); tok != "" || err != nil {
 			return err
 		}
 		return ts.login(ctx)
 	})
-}
-
-// Fresh logs in even if a cached token is valid, to test the credentials. A login
-// that failed within the last failureCacheTime is not repeated here either:
-// Viewers can run the health check.
-func (ts *tokenSource) Fresh(ctx context.Context) error {
-	if ts.manual() {
-		return nil
-	}
-	if err := ts.recentFailure(); err != nil {
-		return err
-	}
-	_, err := ts.wait(ctx, "fresh", ts.login)
-	return err
-}
-
-func (ts *tokenSource) wait(ctx context.Context, key string, login func(context.Context) error) (string, error) {
-	if err := shared(ctx, apiToken, &ts.group, key, requestTimeout, login); err != nil {
+	if err != nil {
 		return "", err
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	if ts.token == "" { // invalidated by another request in the meantime
-		return "", &apiError{api: apiToken, msg: "issued a token that was rejected; try again"}
-	}
 	return ts.token, nil
+}
+
+// Fresh logs in even if a cached token is valid, to test the credentials. Viewers
+// can run the health check, so this happens at most once in healthLoginInterval,
+// and not within failureCacheTime after a failed login. A settings change creates
+// a new tokenSource and is therefore tested at once.
+func (ts *tokenSource) Fresh(ctx context.Context) error {
+	if ts.manual() {
+		return nil
+	}
+	return shared(ctx, apiToken, &ts.group, "fresh", requestTimeout, func(ctx context.Context) error {
+		ts.mu.Lock()
+		now := time.Now()
+		failure, failed := ts.failure, now.Before(ts.failedUntil)
+		recent := !ts.checkedAt.IsZero() && now.Before(ts.checkedAt.Add(healthLoginInterval))
+		// The check will end with this error, whatever the login says.
+		refused := ts.rejectionLocked(apiIssues, ts.token) != nil
+		ts.mu.Unlock()
+		switch {
+		case failed:
+			return failure
+		case recent || refused:
+			return nil
+		}
+		if err := ts.login(ctx); err != nil {
+			return err
+		}
+		ts.mu.Lock()
+		defer ts.mu.Unlock()
+		ts.checkedAt, ts.unproven = time.Now(), true
+		return nil
+	})
+}
+
+// Renew logs in again after a 401 for tok and reports whether there is another
+// token now. It returns the error of a failed login. At most one login in
+// failureCacheTime is made for this reason: if the new token is refused as well,
+// further logins do not help. The old token stays until there is a new one,
+// because other APIs may still accept it.
+func (ts *tokenSource) Renew(ctx context.Context, tok string) (bool, error) {
+	err := shared(ctx, apiToken, &ts.group, "renew "+tok, requestTimeout, func(ctx context.Context) error {
+		ts.mu.Lock()
+		now := time.Now()
+		failure, failed := ts.failure, now.Before(ts.failedUntil)
+		useless := !ts.renewedAt.IsZero() && now.Before(ts.renewedAt.Add(failureCacheTime)) ||
+			ts.unproven && now.Before(ts.checkedAt.Add(failureCacheTime))
+		renewed := ts.token != tok // by another request
+		ts.mu.Unlock()
+		switch {
+		case renewed:
+			return nil
+		case failed:
+			return failure
+		case useless:
+			return nil
+		}
+		err := ts.login(ctx)
+		if err == nil || wasSent(err) {
+			ts.mu.Lock()
+			defer ts.mu.Unlock()
+			ts.renewedAt = time.Now()
+		}
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.token != tok, nil
 }
 
 // cached returns the valid token, or the error of a login that failed recently.
@@ -106,45 +171,50 @@ func (ts *tokenSource) cached() (string, error) {
 	return "", nil
 }
 
-func (ts *tokenSource) recentFailure() error {
+// Accept records that an API accepted tok.
+func (ts *tokenSource) Accept(tok string) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	if time.Now().Before(ts.failedUntil) {
-		return ts.failure
+	if ts.token == tok {
+		ts.unproven = false
+	}
+}
+
+// Reject records that api refused tok and that it could not be renewed.
+func (ts *tokenSource) Reject(api, tok string, err error) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.rejected[api] = rejection{token: tok, err: err, until: time.Now().Add(failureCacheTime)}
+}
+
+// Rejection returns the error if api refused tok a short time ago.
+func (ts *tokenSource) Rejection(api, tok string) error {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.rejectionLocked(api, tok)
+}
+
+func (ts *tokenSource) rejectionLocked(api, tok string) error {
+	if r, ok := ts.rejected[api]; ok && r.token == tok && time.Now().Before(r.until) {
+		return r.err
 	}
 	return nil
 }
 
-// Invalidate drops tok after a 401. A newer token stays.
-func (ts *tokenSource) Invalidate(tok string) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	if ts.token == tok {
-		ts.token = ""
-	}
-}
-
-// Reject records that a token was refused right after the login. Another login
-// would not help, so it is treated like a failed one.
-func (ts *tokenSource) Reject(tok string, err error) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	if ts.token == tok {
-		ts.token = ""
-		ts.failure, ts.failedUntil = err, time.Now().Add(failureCacheTime)
-	}
-}
-
-// login requests a new token and stores the result, good or bad.
+// login requests a new token and stores the result, good or bad. A failure is not
+// stored if no request was sent, for example because the server is unreachable:
+// this cannot lock an account.
 func (ts *tokenSource) login(ctx context.Context) error {
 	tok, expiresAt, err := ts.request(ctx)
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if err != nil {
-		ts.failure, ts.failedUntil = err, time.Now().Add(failureCacheTime)
+		if wasSent(err) {
+			ts.failure, ts.failedUntil = err, time.Now().Add(failureCacheTime)
+		}
 		return err
 	}
-	ts.token, ts.expiresAt = tok, expiresAt
+	ts.token, ts.expiresAt, ts.unproven = tok, expiresAt, false
 	ts.failure, ts.failedUntil = nil, time.Time{}
 	return nil
 }
@@ -173,7 +243,7 @@ func (ts *tokenSource) request(ctx context.Context) (string, time.Time, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
-		return "", none, &apiError{api: apiToken, msg: "request could not be built; check the base URL"}
+		return "", none, &apiError{api: apiToken, unsent: true, msg: "request could not be built; check the base URL"}
 	}
 	req.SetBasicAuth(ts.settings.Username, ts.settings.Password)
 

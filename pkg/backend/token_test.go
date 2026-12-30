@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -189,16 +190,43 @@ func TestTokenSource_FreshIgnoresCachedToken(t *testing.T) {
 	}
 }
 
-func TestTokenSource_InvalidateKeepsNewerToken(t *testing.T) {
-	ts, _ := loginServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"Token":"new"}`)) })
+func TestTokenSource_RenewKeepsNewerToken(t *testing.T) {
+	var n atomic.Int64
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprintf(w, `{"Token":"t%d"}`, n.Add(1)) })
 	mustGet(t, ts)
-	ts.Invalidate("old")
-	if tok, _ := ts.cached(); tok != "new" {
-		t.Error("a late 401 for an old token dropped the new one")
+	if ok, err := ts.Renew(context.Background(), "old"); !ok || err != nil || logins.Load() != 1 {
+		t.Errorf("a late 401 for an old token: renewed %v, %v, %d logins", ok, err, logins.Load())
 	}
-	ts.Invalidate("new")
-	if tok, _ := ts.cached(); tok != "" {
-		t.Error("token still cached after Invalidate")
+	if tok, _ := ts.cached(); tok != "t1" {
+		t.Errorf("a late 401 for an old token replaced the new one by %q", tok)
+	}
+	if ok, err := ts.Renew(context.Background(), "t1"); !ok || err != nil {
+		t.Errorf("Renew: %v, %v", ok, err)
+	}
+	if tok, _ := ts.cached(); tok != "t2" {
+		t.Errorf("token after Renew: %q, want t2", tok)
+	}
+}
+
+// The other APIs may still accept the old token.
+func TestTokenSource_FailedRenewKeepsTheToken(t *testing.T) {
+	ok := true
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"Token":"t"}`))
+	})
+	mustGet(t, ts)
+	ok = false
+	for range 3 {
+		if renewed, err := ts.Renew(context.Background(), "t"); renewed || err == nil || !strings.Contains(err.Error(), "check the user name and password") {
+			t.Errorf("Renew: %v, %v", renewed, err)
+		}
+	}
+	if tok := mustGet(t, ts); tok != "t" || logins.Load() != 2 {
+		t.Errorf("token %q after %d logins, want t after 2", tok, logins.Load())
 	}
 }
 
