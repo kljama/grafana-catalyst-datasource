@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 )
 
 // InstanceSettings holds the configuration for a single instance of the datasource.
@@ -35,7 +38,8 @@ type InstanceSettings struct {
 }
 
 // settingKinds are the settings in jsonData that this plugin or the SDK reads,
-// and what they must be. The SDK panics if a text has another type.
+// and what they must be. The SDK panics if a text has another type, so a value of
+// the wrong type never reaches it.
 var settingKinds = map[string]string{
 	"baseUrl":            "a text",
 	"insecureSkipVerify": "true or false",
@@ -72,10 +76,38 @@ var settingKinds = map[string]string{
 	"sigV4Profile":       "a text",
 }
 
+// strictSettings decide where the credentials go and how the connection is secured.
+// A value of the wrong type is an error, because the user believes that it is in
+// effect. The other settings have no effect here or a safe default. Version 1.0.5
+// did not read them, so a wrong type is ignored, with a warning in the log.
+var strictSettings = map[string]bool{
+	"baseUrl":            true,
+	"insecureSkipVerify": true,
+	"allowInsecureHttp":  true,
+	"tlsAuthWithCACert":  true,
+	"serverName":         true,
+}
+
+// isFalse reports whether a value that is not a boolean clearly means false:
+// "false" in quotes, an empty text or 0. There is no such rule for "true":
+// 1.0.5 read insecureSkipVerify: "true" as false, so it must not turn the check of
+// the certificate off now.
+func isFalse(value any) bool {
+	switch v := value.(type) {
+	case string:
+		v = strings.TrimSpace(v)
+		b, err := strconv.ParseBool(v)
+		return v == "" || (err == nil && !b)
+	case float64:
+		return v == 0
+	}
+	return false
+}
+
 // readSettings returns the known settings. Names are compared exactly:
 // encoding/json would also accept INSECURESKIPVERIFY, which the editor does not
-// show. null counts as not set. The error for a wrong type names the setting, not
-// its value; the correct settings are returned with it.
+// show. null counts as not set. The error for a wrong type of a strict setting
+// names the setting, not its value; the correct settings are returned with it.
 func readSettings(jsonData json.RawMessage) (map[string]any, error) {
 	known := map[string]any{}
 	if len(jsonData) == 0 {
@@ -106,6 +138,14 @@ func readSettings(jsonData json.RawMessage) (map[string]any, error) {
 		}
 		if is == want {
 			known[name] = value
+			continue
+		}
+		if want == "true or false" && isFalse(value) {
+			known[name] = false
+			continue
+		}
+		if !strictSettings[name] {
+			log.DefaultLogger.Warn("A data source setting has the wrong type and is ignored", "setting", "jsonData."+name, "expected", want)
 			continue
 		}
 		if wrong == nil {

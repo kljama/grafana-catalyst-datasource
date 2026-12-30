@@ -148,9 +148,9 @@ var tokenOnly = map[string]string{"apiToken": "t"}
 func TestSec_R8_WrongTypeIsAnErrorInTheSDKChain(t *testing.T) {
 	conn := sdkChain(t)
 	pc := secPC(1, 1, "u", "https://h", false, tokenOnly)
-	pc.DataSourceInstanceSettings.JSONData = []byte(`{"baseUrl":"https://h","access":1}`)
+	pc.DataSourceInstanceSettings.JSONData = []byte(`{"baseUrl":"https://h","serverName":1}`)
 	for call, answer := range chainAnswers(t, conn, pc, "X-None") {
-		if strings.Contains(answer, "panic") || !strings.Contains(answer, `jsonData.access must be a text`) {
+		if strings.Contains(answer, "panic") || !strings.Contains(answer, `jsonData.serverName must be a text`) {
 			t.Errorf("%s: %q", call, answer)
 		}
 	}
