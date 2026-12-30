@@ -37,7 +37,7 @@ func TestClient_FetchAllIssues_SuccessfulFetch(t *testing.T) {
 		}
 
 		callCount++
-		
+
 		// Return a single page with 3 issues
 		response := IssuesEnvelope{
 			Response: []map[string]any{

@@ -20,7 +20,7 @@ func TestNormalizePriority(t *testing.T) {
 		{"", "p4", "P4", true},
 		{"", "", "", false},
 		{"weird", "nope", "", false},
-		{"P1", "P2", "P1", true}, // Primary field (priority) wins
+		{"P1", "P2", "P1", true},   // Primary field (priority) wins
 		{"  p1  ", "", "P1", true}, // Test trimming
 	}
 	for _, tt := range tests {
@@ -45,7 +45,7 @@ func TestNormalizeIssueStatus(t *testing.T) {
 		{"", "", "", false},
 		{"bad", "also_bad", "", false},
 		{"ACTIVE", "RESOLVED", "active", true}, // Primary field (issueStatus) wins
-		{"  resolved  ", "", "resolved", true},  // Test trimming
+		{"  resolved  ", "", "resolved", true}, // Test trimming
 	}
 	for _, tt := range tests {
 		got, ok := normalizeIssueStatus(tt.issueStatus, tt.status)
@@ -149,4 +149,3 @@ func TestBuildSiteHealthParamsFromQuery(t *testing.T) {
 		t.Errorf("expected limit 10, got %s", p3.Get("limit"))
 	}
 }
-

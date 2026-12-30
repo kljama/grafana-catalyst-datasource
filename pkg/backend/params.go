@@ -46,7 +46,7 @@ func buildSiteHealthParamsFromQuery(q QueryModel, timestamp int64, limit int, of
 	// Clamp limit to sane values: default 50, min 1, max 50 (API max)
 	clampedLimit := clampLimit(limit, 50, 1, 50)
 	p.Set("limit", strconv.Itoa(clampedLimit))
-	
+
 	// Ensure offset is at least 1 (API uses 1-based indexing)
 	if offset < 1 {
 		offset = 1
@@ -75,7 +75,7 @@ func normalizePriority(priority string, severity string) (string, bool) {
 	if value == "" {
 		value = severity
 	}
-	
+
 	p := strings.ToUpper(strings.TrimSpace(value))
 	if _, ok := allowedPriority[p]; ok {
 		return p, true
@@ -92,7 +92,7 @@ func normalizeIssueStatus(issueStatus string, status string) (string, bool) {
 	if value == "" {
 		value = status
 	}
-	
+
 	s := strings.ToLower(strings.TrimSpace(value))
 	if _, ok := allowedIssueStatus[s]; ok {
 		return s, true
@@ -119,7 +119,7 @@ func clampLimit(n, def, min, max int) int {
 // url.Values map for querying the assurance issues endpoint.
 func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageSize, offset int) url.Values {
 	p := url.Values{}
-	
+
 	// Only set time parameters if they are non-zero
 	if startTime > 0 {
 		p.Set("startTime", strconv.FormatInt(startTime, 10))
@@ -128,22 +128,22 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 		p.Set("endTime", strconv.FormatInt(endTime, 10))
 	}
 
-       if len(q.Priority) > 0 {
-	       for _, prio := range q.Priority {
-		       normPrio, ok := normalizePriority(prio, "")
-		       if ok {
-			       p.Add("priority", normPrio)
-		       }
-	       }
-       }
-       if len(q.Status) > 0 {
-	       for _, stat := range q.Status {
-		       normStatus, ok := normalizeIssueStatus(stat, "")
-		       if ok {
-			       p.Add("status", normStatus)
-		       }
-	       }
-       }
+	if len(q.Priority) > 0 {
+		for _, prio := range q.Priority {
+			normPrio, ok := normalizePriority(prio, "")
+			if ok {
+				p.Add("priority", normPrio)
+			}
+		}
+	}
+	if len(q.Status) > 0 {
+		for _, stat := range q.Status {
+			normStatus, ok := normalizeIssueStatus(stat, "")
+			if ok {
+				p.Add("status", normStatus)
+			}
+		}
+	}
 	if q.NetworkDeviceID != "" {
 		p.Set("networkDeviceId", q.NetworkDeviceID)
 	}
@@ -153,14 +153,14 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 	if q.MACAddress != "" {
 		p.Set("macAddress", q.MACAddress)
 	}
-       // Send all site IDs as repeated keys, per API spec.
-       if len(q.SiteID) > 0 {
-	       for _, id := range q.SiteID {
-		       if id != "" {
-			       p.Add("siteId", id)
-		       }
-	       }
-       }
+	// Send all site IDs as repeated keys, per API spec.
+	if len(q.SiteID) > 0 {
+		for _, id := range q.SiteID {
+			if id != "" {
+				p.Add("siteId", id)
+			}
+		}
+	}
 	if q.IssueName != "" {
 		// The 'IssueName' from the UI corresponds to the 'name' of the issue in the API
 		p.Set("name", q.IssueName)
@@ -177,7 +177,7 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 	// rejected or capped by Catalyst Center.
 	clampedLimit := clampLimit(pageSize, issuesPageSize, 1, issuesPageSize)
 	p.Set("limit", strconv.Itoa(clampedLimit))
-	
+
 	// Ensure offset is at least 1 (API uses 1-based indexing)
 	if offset < 1 {
 		offset = 1

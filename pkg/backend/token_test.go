@@ -235,7 +235,7 @@ func TestTokenManager_ThreadSafety(t *testing.T) {
 			t.Fatalf("goroutine %d got different token: %q vs %q", i, token, firstToken)
 		}
 	}
-	
+
 	if firstToken != "concurrent-token" {
 		t.Fatalf("expected 'concurrent-token', got %q", firstToken)
 	}
@@ -251,7 +251,7 @@ func TestTokenManager_ThreadSafety(t *testing.T) {
 	if finalCallCount < 1 {
 		t.Fatal("expected at least one API call")
 	}
-	
+
 	t.Logf("Made %d API calls for %d concurrent requests (caching working)", finalCallCount, numGoroutines)
 }
 

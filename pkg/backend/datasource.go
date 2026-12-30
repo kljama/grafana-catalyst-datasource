@@ -501,7 +501,7 @@ func (d *Datasource) CallResource(ctx context.Context, req *backend.CallResource
 	case "issues":
 		inst, err := getInstanceFromPluginContext(req.PluginContext)
 		if err != nil {
-			return sendResourceError(sender, http.StatusInternalServerError, "failed to get instance settings: " + err.Error())
+			return sendResourceError(sender, http.StatusInternalServerError, "failed to get instance settings: "+err.Error())
 		}
 		httpClient := d.httpClientFor(inst.Settings)
 		return d.resourceIssues(ctx, inst, req, sender, httpClient)
@@ -526,19 +526,19 @@ func sendResourceError(sender backend.CallResourceResponseSender, status int, ms
 func (d *Datasource) handleSitesRequest(ctx context.Context, req *backend.CallResourceRequest, sender backend.CallResourceResponseSender) error {
 	inst, err := getInstanceFromPluginContext(req.PluginContext)
 	if err != nil {
-		return sendResourceError(sender, http.StatusInternalServerError, "failed to get instance settings: " + err.Error())
+		return sendResourceError(sender, http.StatusInternalServerError, "failed to get instance settings: "+err.Error())
 	}
 	httpClient := d.httpClientFor(inst.Settings)
 	siteTranslator := d.getSiteTranslator(inst, httpClient)
 
 	sites, err := siteTranslator.GetAllSites(ctx)
 	if err != nil {
-		return sendResourceError(sender, http.StatusBadGateway, "failed to fetch sites: " + err.Error())
+		return sendResourceError(sender, http.StatusBadGateway, "failed to fetch sites: "+err.Error())
 	}
 
 	body, err := json.Marshal(sites)
 	if err != nil {
-		return sendResourceError(sender, http.StatusInternalServerError, "failed to marshal sites to JSON: " + err.Error())
+		return sendResourceError(sender, http.StatusInternalServerError, "failed to marshal sites to JSON: "+err.Error())
 	}
 
 	return sender.Send(&backend.CallResourceResponse{
@@ -573,7 +573,7 @@ func clampPassthroughPaging(rawQuery string) string {
 func (d *Datasource) resourceIssues(ctx context.Context, inst *dsInstance, req *backend.CallResourceRequest, sender backend.CallResourceResponseSender, httpClient *http.Client) error {
 	issuesURL, err := IssuesURL(inst.Settings.BaseURL)
 	if err != nil {
-		return sendResourceError(sender, http.StatusBadRequest, "bad baseUrl: " + err.Error())
+		return sendResourceError(sender, http.StatusBadRequest, "bad baseUrl: "+err.Error())
 	}
 
 	var rawQuery string
@@ -590,24 +590,24 @@ func (d *Datasource) resourceIssues(ctx context.Context, inst *dsInstance, req *
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, issuesURL+q, nil)
 	if err != nil {
-		return sendResourceError(sender, http.StatusInternalServerError, "failed to create request: " + err.Error())
+		return sendResourceError(sender, http.StatusInternalServerError, "failed to create request: "+err.Error())
 	}
 
 	tok, err := d.tm.getToken(ctx, inst.UID, inst.Settings, httpClient)
 	if err != nil {
-		return sendResourceError(sender, http.StatusBadGateway, "login to Catalyst Center failed: " + err.Error())
+		return sendResourceError(sender, http.StatusBadGateway, "login to Catalyst Center failed: "+err.Error())
 	}
 	httpReq.Header.Set("X-Auth-Token", tok)
 
 	httpResp, err := httpClient.Do(httpReq)
 	if err != nil {
-		return sendResourceError(sender, http.StatusBadGateway, "request failed: " + err.Error())
+		return sendResourceError(sender, http.StatusBadGateway, "request failed: "+err.Error())
 	}
 	defer httpResp.Body.Close()
 
 	body, err := io.ReadAll(httpResp.Body)
 	if err != nil {
-		return sendResourceError(sender, http.StatusInternalServerError, "failed to read response: " + err.Error())
+		return sendResourceError(sender, http.StatusInternalServerError, "failed to read response: "+err.Error())
 	}
 
 	return sender.Send(&backend.CallResourceResponse{
