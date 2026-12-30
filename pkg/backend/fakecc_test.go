@@ -100,8 +100,14 @@ type fakeCC struct {
 	// Center 3.1.6 system whose site service fails on large pages.
 	BadGatewayAboveLimit map[fakeEndpoint]int
 
+	// PlainHierarchyIDs makes issues carry siteHierarchyId as "a/b/c", as the
+	// parameter description of the 3.1.6 specification has it. The default is
+	// "/a/b/c/", as in its examples. Real issues have not been seen yet.
+	PlainHierarchyIDs bool
+
 	Sites            []fakeSite
 	Issues           []map[string]any
+	AIDriven         map[string]bool  // by issue ID; the API filters by it, but does not return it
 	HealthSummaries  []map[string]any // nil: generated from Sites
 	LegacySiteHealth []map[string]any // nil: generated from Sites
 
@@ -297,6 +303,14 @@ func (f *fakeCC) siteHierarchyID(s fakeSite) string {
 	return strings.Join(ids, "/")
 }
 
+// issueHierarchyID is the siteHierarchyId of an issue at site s.
+func (f *fakeCC) issueHierarchyID(s fakeSite) string {
+	if f.PlainHierarchyIDs {
+		return f.siteHierarchyID(s)
+	}
+	return "/" + f.siteHierarchyID(s) + "/"
+}
+
 // issue builds a spec-shaped issue (IssuesList 3.1.6) located at site s.
 func (f *fakeCC) issue(n int, s fakeSite, name, summary, priority, status, entityType, entityID string) map[string]any {
 	first := fakeIssueTime + int64(n)*60_000
@@ -316,7 +330,7 @@ func (f *fakeCC) issue(n int, s fakeSite, name, summary, priority, status, entit
 		"status":                 status,
 		"isGlobal":               false,
 		"siteId":                 s.ID,
-		"siteHierarchyId":        f.siteHierarchyID(s),
+		"siteHierarchyId":        f.issueHierarchyID(s),
 		"siteName":               s.Name,
 		"siteHierarchy":          f.nameHierarchy(s),
 		"suggestedActions":       []any{map[string]any{"message": "Check the device.", "steps": []any{}}},
@@ -370,6 +384,8 @@ func (f *fakeCC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeFakeUnknownPath(w, path)
 		return
 	}
+
+	f.checkFakeParamNames(ep, r.URL.Query())
 
 	f.mu.Lock()
 	f.requests = append(f.requests, fakeRequest{Endpoint: ep, Method: r.Method, Path: path, Query: r.URL.Query(), Token: r.Header.Get("X-Auth-Token")})
@@ -583,7 +599,8 @@ func sortItems(items []map[string]any, field, order string) {
 // handleIssues serves GET /dna/data/api/v1/assuranceIssues. Filters: siteId,
 // siteHierarchyId, siteName, siteHierarchy (wildcards), priority and status
 // (case-sensitive), networkDeviceId and macAddress (matched against entityId),
-// name, isGlobal. startTime, endTime and aiDriven are recorded but not applied.
+// networkDeviceIpAddress (the attribute managementIpAddr), name, isGlobal and
+// aiDriven. startTime and endTime are recorded but not applied.
 func (f *fakeCC) handleIssues(w http.ResponseWriter, q url.Values) {
 	if !checkFakeIssueParams(w, q) {
 		return
@@ -602,13 +619,16 @@ func (f *fakeCC) handleIssues(w http.ResponseWriter, q url.Values) {
 			!matchesAny(q["status"], fakeString(is, "status"), false) ||
 			!matchesAny(q["networkDeviceId"], fakeString(is, "entityId"), false) ||
 			!matchesAny(q["macAddress"], fakeString(is, "entityId"), true) ||
+			!matchesAny(q["networkDeviceIpAddress"], fakeAttribute(is, "managementIpAddr"), false) ||
 			!matchesAny(q["name"], fakeString(is, "name"), false) {
 			continue
 		}
-		if q.Get("isGlobal") == "true" {
-			if g, _ := is["isGlobal"].(bool); !g {
-				continue
-			}
+		global, _ := is["isGlobal"].(bool)
+		if v := q.Get("isGlobal"); v != "" && (v == "true") != global {
+			continue
+		}
+		if v := q.Get("aiDriven"); v != "" && (v == "true") != f.AIDriven[fakeString(is, "issueId")] {
+			continue
 		}
 		matched = append(matched, is)
 	}
@@ -886,7 +906,7 @@ func (f *fakeCC) filtersSite(r fakeRequest, s fakeSite) bool {
 		}
 	}
 	for _, p := range r.Query["siteHierarchyId"] {
-		if fakeWildcardMatch(p, f.siteHierarchyID(s)) {
+		if fakeWildcardMatch(p, f.issueHierarchyID(s)) {
 			return true
 		}
 	}
