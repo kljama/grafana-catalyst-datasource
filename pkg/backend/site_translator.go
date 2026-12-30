@@ -25,8 +25,7 @@ type SiteTranslator struct {
 	cacheTTL time.Duration
 
 	mu          sync.RWMutex
-	idToSite    map[string]Site
-	nameToID    map[string]string
+	idToSite    map[string]Site // key: ID in lower case
 	allSites    []Site
 	incomplete  bool      // the list was cut by a limit
 	lastRefresh time.Time // zero: never loaded
@@ -97,18 +96,15 @@ func (st *SiteTranslator) load(ctx context.Context) error {
 	}
 
 	idToSite := make(map[string]Site, len(sites))
-	nameToID := make(map[string]string, len(sites))
 	for _, site := range sites {
-		if site.ID != "" && site.Name != "" {
-			idToSite[site.ID] = site
-			// Use lowercase for the name-to-ID map for case-insensitive lookups
-			nameToID[strings.ToLower(site.Name)] = site.ID
+		if site.ID != "" {
+			idToSite[strings.ToLower(site.ID)] = site
 		}
 	}
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.idToSite, st.nameToID, st.allSites, st.incomplete = idToSite, nameToID, sites, incomplete
+	st.idToSite, st.allSites, st.incomplete = idToSite, sites, incomplete
 	st.lastRefresh = time.Now()
 	st.failure, st.failedUntil = nil, time.Time{}
 	log.DefaultLogger.Debug("Site list loaded", "sites", len(sites), "incomplete", incomplete)
@@ -126,7 +122,7 @@ func (st *SiteTranslator) Incomplete() bool {
 func (st *SiteTranslator) GetSiteByID(ctx context.Context, id string) (Site, error) {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	if site, ok := st.idToSite[id]; ok {
+	if site, ok := st.idToSite[strings.ToLower(id)]; ok {
 		return site, nil
 	}
 	return Site{}, fmt.Errorf("site with ID '%s' not found in cache", id)
@@ -141,15 +137,50 @@ func (st *SiteTranslator) GetSiteName(ctx context.Context, id string) (string, e
 	return site.Name, nil
 }
 
-// GetSiteID resolves a site name to its ID using the cache (case-insensitive).
+// ambiguousSiteError: several sites have the name. The text does not list them,
+// because their paths are text of Catalyst Center (ADR-0008).
+type ambiguousSiteError struct {
+	name  string
+	sites int
+}
+
+func (e *ambiguousSiteError) Error() string {
+	return fmt.Sprintf("site '%s' is ambiguous: %d sites have this name; use the full path, for example Global/Area/Building, or the site ID", e.name, e.sites)
+}
+
+// GetSiteID resolves the name of a site or its full path (nameHierarchy) to the ID.
+// The case does not matter. A name that several sites have is an error (ADR-0013).
+//
+// Names are rare in queries, so a search is enough: an index would need the memory
+// of all paths a second time.
 func (st *SiteTranslator) GetSiteID(ctx context.Context, name string) (string, error) {
 	if err := st.EnsureCache(ctx); err != nil {
 		return "", fmt.Errorf("site '%s' could not be looked up: %w", name, err)
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	if id, ok := st.nameToID[strings.ToLower(name)]; ok {
-		return id, nil
+	var byPath, byName []string
+	for i := range st.allSites {
+		s := &st.allSites[i]
+		switch {
+		case s.ID == "" || name == "":
+		case strings.EqualFold(s.NameHierarchy, name):
+			byPath = append(byPath, s.ID)
+		case strings.EqualFold(s.Name, name):
+			byName = append(byName, s.ID)
+		}
+	}
+	found := byPath
+	if len(found) == 0 {
+		found = byName
+	}
+	switch {
+	case len(found) == 1:
+		return found[0], nil
+	case len(found) > 1:
+		return "", &ambiguousSiteError{name: name, sites: len(found)}
+	case st.incomplete:
+		return "", fmt.Errorf("site '%s' not found; the site list is not complete", name)
 	}
 	return "", fmt.Errorf("site '%s' not found", name)
 }

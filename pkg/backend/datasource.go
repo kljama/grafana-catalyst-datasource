@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -192,8 +193,9 @@ func addNotices(frame *data.Frame, notices []string) {
 }
 
 // querySiteHealth handles the specific logic for the 'siteHealth' query type.
-// unresolved are the site names that are not in the site list. The rows carry
-// names and hierarchies themselves, so such a name is an error only if no row has it.
+// unresolved are the site names that are not in the site list or not unique there. The
+// rows carry names and hierarchies themselves, so such a name is an error only if no
+// row has it.
 func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID string, unresolved map[string]error) (*data.Frame, error) {
 	// When siteType is not specified, Catalyst Center API defaults to AREA only.
 	// To ensure both areas and buildings (like child buildings under a city/area) are retrieved,
@@ -235,9 +237,15 @@ func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID 
 	if failed == len(siteTypes) {
 		return nil, firstErr
 	}
-	for name := range unresolved {
-		if slices.ContainsFunc(all, func(row map[string]any) bool { return siteMatchesQuery(row, nil, []string{name}) }) {
-			delete(unresolved, name)
+	for _, name := range qm.SiteName {
+		err, missing := unresolved[name]
+		if !missing || !slices.ContainsFunc(all, func(row map[string]any) bool { return siteMatchesQuery(row, nil, []string{name}) }) {
+			continue
+		}
+		delete(unresolved, name)
+		var ambiguous *ambiguousSiteError
+		if errors.As(err, &ambiguous) {
+			qm.notices = append(qm.notices, fmt.Sprintf("%d sites are named '%s'. All of them are shown.", ambiguous.sites, name))
 		}
 	}
 	if err := firstUnresolved(qm.SiteName, unresolved); err != nil {
