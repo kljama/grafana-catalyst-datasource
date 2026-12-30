@@ -72,6 +72,8 @@ func TestBuildAssuranceParamsFromQuery(t *testing.T) {
 		"macAddress":      []string{"00:11:22:33:44:55"},
 		"priority":        []string{"P2"},
 		"status":          []string{"resolved"},
+		"sortBy":          []string{"mostRecentOccurredTime"},
+		"order":           []string{"desc"},
 		"limit":           []string{"25"}, // clamped to the API maximum
 		"offset":          []string{"1"},
 		"startTime":       []string{"1700000000000"},

@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/grafana/grafana-plugin-sdk-go v0.303.3
 	github.com/magefile/mage v1.17.2
+	golang.org/x/sync v0.25.0
 )
 
 require (
@@ -71,7 +72,6 @@ require (
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/net v0.65.0 // indirect
-	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect

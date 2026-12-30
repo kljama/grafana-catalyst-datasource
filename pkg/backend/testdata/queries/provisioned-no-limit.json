@@ -1,8 +1,7 @@
 {
   "name": "provisioned-no-limit",
   "source": "Provisioned or API-created query without a limit",
-  "pending": "WP2.5",
-  "description": "A missing limit uses DefaultIssueLimit = 100 (decision D1). Today the backend uses 1000.",
+  "description": "A missing limit uses DefaultIssueLimit = 100 (decision D1).",
   "query": {
     "refId": "A",
     "queryType": "assuranceIssues"

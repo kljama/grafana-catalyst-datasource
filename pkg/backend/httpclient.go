@@ -1,0 +1,105 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
+	"golang.org/x/sync/singleflight"
+)
+
+// newHTTPClient builds the HTTP client of one datasource from the SDK options:
+// proxy from the environment, secure socks proxy, and the standard TLS fields
+// tlsAuthWithCACert, tlsCACert and serverName (ADR-0005). It also returns the
+// transport, because the SDK's wrapper cannot close idle connections.
+func newHTTPClient(ctx context.Context, ds backend.DataSourceInstanceSettings, s *InstanceSettings) (*http.Client, *http.Transport, error) {
+	opts, err := ds.HTTPClientOptions(ctx)
+	if err != nil {
+		return nil, nil, errors.New("the HTTP settings of the data source are not valid")
+	}
+	// insecureSkipVerify is the only switch of this plugin that turns
+	// verification off. Keep the other TLS options.
+	if opts.TLS == nil {
+		opts.TLS = &httpclient.TLSOptions{}
+	}
+	opts.TLS.InsecureSkipVerify = s.InsecureSkipVerify
+	opts.Timeouts.Timeout = requestTimeout
+	// The plugin authenticates by itself. These options have no field in the
+	// editor and would send further credentials with each request.
+	opts.BasicAuth = nil
+	opts.Header = nil
+
+	var transport *http.Transport
+	opts.ConfigureTransport = func(_ httpclient.Options, t *http.Transport) { transport = t }
+	c, err := httpclient.New(opts)
+	if err != nil {
+		return nil, nil, errors.New("the HTTP client could not be created; check that the CA certificate is a PEM file")
+	}
+	return c, transport, nil
+}
+
+// redirectError reports a redirect that was not followed. The text names the
+// target host only.
+type redirectError struct{ host string }
+
+func (e *redirectError) Error() string {
+	return fmt.Sprintf("redirects to %q, which is not followed; enter the final address as the base URL", excerpt(e.host))
+}
+
+// checkRedirect allows a redirect only within the same scheme, host and port, or
+// from http to https on the same host name (ADR-0006). Go forwards the custom
+// X-Auth-Token header to every target, and Basic auth to the same host name even
+// from https to http.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	from, to := via[len(via)-1].URL, req.URL
+	sameHost := strings.EqualFold(from.Hostname(), to.Hostname())
+	same := sameHost && from.Scheme == to.Scheme && portOf(from) == portOf(to)
+	upgrade := sameHost && from.Scheme == "http" && to.Scheme == "https"
+	if !same && !upgrade {
+		return &redirectError{host: to.Host}
+	}
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	return nil
+}
+
+func portOf(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+// shared runs fn once for all concurrent callers with the same key. fn does not
+// stop when the first caller gives up, but each caller stops waiting when its own
+// context ends.
+func shared(ctx context.Context, api string, g *singleflight.Group, key string, timeout time.Duration, fn func(context.Context) error) error {
+	ch := g.DoChan(key, func() (_ any, err error) {
+		// This is not the goroutine of the request, so the SDK's panic handler
+		// does not cover it.
+		defer func() {
+			if p := recover(); p != nil {
+				err = errors.New("internal error in the data source plugin")
+			}
+		}()
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		return nil, fn(c)
+	})
+	select {
+	case r := <-ch:
+		return r.Err
+	case <-ctx.Done():
+		return &apiError{api: api, msg: "did not answer in time", cause: ctx.Err()}
+	}
+}

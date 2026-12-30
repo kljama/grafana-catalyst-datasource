@@ -162,18 +162,6 @@ func (q *QueryModel) normalize() {
 	q.DeviceID = ""
 }
 
-// IssuesEnvelope is used to unmarshal the 'response' array from the issues API.
-// The API response is sometimes wrapped in a `{"response": [...]}` object.
-// This envelope allows for consistent handling of the response data.
-type IssuesEnvelope struct {
-	Response []map[string]any `json:"response"`
-}
-
-// SiteEnvelope defines the structure for the site API response.
-type SiteEnvelope struct {
-	Response []Site `json:"response"`
-}
-
 // Site represents a single site returned by GET /dna/intent/api/v1/sites.
 type Site struct {
 	ID              string `json:"id"`

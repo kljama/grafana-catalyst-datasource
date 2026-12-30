@@ -32,9 +32,9 @@ func TestDatasource_QueryData_MainFlow(t *testing.T) {
 	}
 	ids := fieldValues(t, dr, "Issue ID")
 	priorities := fieldValues(t, dr, "Priority")
-	for i, want := range []string{"P2", "P3", "P2", "P1"} {
-		if ids[i] != fakeUUID(1001+i) {
-			t.Errorf("row %d: Issue ID = %v, want %s", i, ids[i], fakeUUID(1001+i))
+	for i, want := range []string{"P1", "P2", "P3", "P2"} /* newest first */ {
+		if ids[i] != fakeUUID(1004-i) {
+			t.Errorf("row %d: Issue ID = %v, want %s", i, ids[i], fakeUUID(1004-i))
 		}
 		if priorities[i] != want {
 			t.Errorf("row %d: Priority = %v, want %s", i, priorities[i], want)
@@ -220,89 +220,6 @@ func TestDatasource_QueryData_NoPluginContext(t *testing.T) {
 	t.Logf("Correctly returned error: %v", err)
 }
 
-// TestDatasource_NewDatasource verifies that NewDatasource creates
-// a properly initialized instance
-func TestDatasource_NewDatasource(t *testing.T) {
-	ds := NewDatasource()
-
-	if ds == nil {
-		t.Fatal("expected non-nil datasource")
-	}
-
-	if ds.tm == nil {
-		t.Fatal("expected non-nil token manager")
-	}
-
-	if ds.translators == nil {
-		t.Fatal("expected non-nil translators map")
-	}
-
-	if len(ds.translators) != 0 {
-		t.Fatal("expected empty translators map initially")
-	}
-}
-
-// TestDatasource_GetSiteTranslator verifies that getSiteTranslator
-// correctly caches translators per instance
-func TestDatasource_GetSiteTranslator(t *testing.T) {
-	ds := NewDatasource()
-
-	inst := &dsInstance{
-		Settings: &InstanceSettings{
-			BaseURL:  "https://catalyst.example.com",
-			Username: "testuser",
-			Password: "testpass",
-		},
-		UID: "test-instance-1",
-	}
-
-	// Get translator first time
-	translator1 := ds.getSiteTranslator(inst, nil)
-	if translator1 == nil {
-		t.Fatal("expected non-nil translator")
-	}
-
-	// Get translator second time - should be cached
-	translator2 := ds.getSiteTranslator(inst, nil)
-	if translator2 == nil {
-		t.Fatal("expected non-nil translator")
-	}
-
-	// Should be the same instance (cached)
-	if translator1 != translator2 {
-		t.Fatal("expected same translator instance from cache")
-	}
-
-	// Verify it was added to the map
-	if len(ds.translators) != 1 {
-		t.Fatalf("expected 1 translator in map, got: %d", len(ds.translators))
-	}
-
-	// Different instance should get different translator
-	inst2 := &dsInstance{
-		Settings: &InstanceSettings{
-			BaseURL:  "https://catalyst2.example.com",
-			Username: "testuser2",
-			Password: "testpass2",
-		},
-		UID: "test-instance-2",
-	}
-
-	translator3 := ds.getSiteTranslator(inst2, nil)
-	if translator3 == nil {
-		t.Fatal("expected non-nil translator")
-	}
-
-	if translator3 == translator1 {
-		t.Fatal("expected different translator for different instance")
-	}
-
-	// Now should have 2 translators
-	if len(ds.translators) != 2 {
-		t.Fatalf("expected 2 translators in map, got: %d", len(ds.translators))
-	}
-}
-
 // ==================== Mock CallResourceResponseSender ====================
 
 type mockResourceSender struct {
@@ -320,7 +237,8 @@ func TestDatasource_CallResource_NotFound(t *testing.T) {
 
 	sender := &mockResourceSender{}
 	req := &backend.CallResourceRequest{
-		Path: "unknown_path",
+		Method: http.MethodGet,
+		Path:   "unknown_path",
 	}
 
 	err := ds.CallResource(ctx, req, sender)
@@ -339,7 +257,8 @@ func TestDatasource_CallResource_MissingSettings(t *testing.T) {
 	for _, path := range []string{"sites", "issues"} {
 		sender := &mockResourceSender{}
 		req := &backend.CallResourceRequest{
-			Path: path,
+			Method: http.MethodGet,
+			Path:   path,
 		}
 		err := ds.CallResource(ctx, req, sender)
 		if err != nil {
@@ -380,8 +299,9 @@ func TestDatasource_CallResource_Issues(t *testing.T) {
 	ds := NewDatasource()
 	sender := &mockResourceSender{}
 	req := &backend.CallResourceRequest{
-		Path: "issues",
-		URL:  "issues?limit=10",
+		Method: http.MethodGet,
+		Path:   "issues",
+		URL:    "issues?limit=10",
 		PluginContext: backend.PluginContext{
 			DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{
 				UID:      "test-instance-issues",
@@ -431,7 +351,8 @@ func TestDatasource_CallResource_Sites(t *testing.T) {
 	ds := NewDatasource()
 	sender := &mockResourceSender{}
 	req := &backend.CallResourceRequest{
-		Path: "sites",
+		Method: http.MethodGet,
+		Path:   "sites",
 		PluginContext: backend.PluginContext{
 			DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{
 				UID:      "test-instance-sites",
@@ -575,6 +496,7 @@ func TestDatasource_CallResource_IssuesPagingClamped(t *testing.T) {
 
 	sender := &mockResourceSender{}
 	err := NewDatasource().CallResource(context.Background(), &backend.CallResourceRequest{
+		Method:        http.MethodGet,
 		Path:          "issues",
 		URL:           "issues?startTime=1&endTime=2&limit=100&offset=0",
 		PluginContext: f.pluginContext("passthrough"),
@@ -604,6 +526,7 @@ func TestDatasource_CallResource_SitesErrorIsJSON(t *testing.T) {
 
 	sender := &mockResourceSender{}
 	if err := NewDatasource().CallResource(context.Background(), &backend.CallResourceRequest{
+		Method:        http.MethodGet,
 		Path:          "sites",
 		PluginContext: f.pluginContext("sites-error"),
 	}, sender); err != nil {
@@ -618,7 +541,7 @@ func TestDatasource_CallResource_SitesErrorIsJSON(t *testing.T) {
 	if err := json.Unmarshal(sender.resp.Body, &body); err != nil {
 		t.Fatalf("error body is not JSON: %v (%s)", err, sender.resp.Body)
 	}
-	if !strings.Contains(body.Message, "site endpoint returned 502") {
+	if !strings.Contains(body.Message, "site list API returned 502") {
 		t.Fatalf("message does not name the cause: %q", body.Message)
 	}
 	if ct := sender.resp.Headers["Content-Type"]; len(ct) == 0 || ct[0] != "application/json" {

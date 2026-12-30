@@ -8,6 +8,7 @@ package backend
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,11 @@ func clampLimit(n, def, min, max int) int {
 	return n
 }
 
+// pagingParams returns limit and offset only.
+func pagingParams(limit, offset int) url.Values {
+	return url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+}
+
 // buildAssuranceParamsFromQuery converts a QueryModel from the frontend into a
 // url.Values map for querying the assurance issues endpoint.
 func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageSize, offset int) url.Values {
@@ -128,21 +134,19 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 		p.Set("endTime", strconv.FormatInt(endTime, 10))
 	}
 
-	if len(q.Priority) > 0 {
-		for _, prio := range q.Priority {
-			normPrio, ok := normalizePriority(prio, "")
-			if ok {
-				p.Add("priority", normPrio)
-			}
+	// Repeated values are sent once, so the URL stays short.
+	addUnique := func(name, value string, ok bool) {
+		if ok && !slices.Contains(p[name], value) {
+			p.Add(name, value)
 		}
 	}
-	if len(q.Status) > 0 {
-		for _, stat := range q.Status {
-			normStatus, ok := normalizeIssueStatus(stat, "")
-			if ok {
-				p.Add("status", normStatus)
-			}
-		}
+	for _, prio := range q.Priority {
+		v, ok := normalizePriority(prio, "")
+		addUnique("priority", v, ok)
+	}
+	for _, stat := range q.Status {
+		v, ok := normalizeIssueStatus(stat, "")
+		addUnique("status", v, ok)
 	}
 	if q.NetworkDeviceID != "" {
 		p.Set("networkDeviceId", q.NetworkDeviceID)
@@ -172,6 +176,11 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 	if v, ok := q.IsGlobal.Param(); ok {
 		p.Set("isGlobal", v)
 	}
+
+	// Newest first, so that the limit cuts the oldest issues. The API sorts by
+	// name otherwise. Both values are case-sensitive.
+	p.Set("sortBy", "mostRecentOccurredTime")
+	p.Set("order", "desc")
 
 	// The API accepts a limit of 1..25 (issuesPageSize); anything larger is
 	// rejected or capped by Catalyst Center.

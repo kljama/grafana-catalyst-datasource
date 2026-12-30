@@ -44,8 +44,8 @@ func TestCheckHealth_Catalyst316(t *testing.T) {
 	if dr.Error != nil {
 		t.Fatalf("query error: %v", dr.Error)
 	}
-	if got := fieldValues(t, dr, "Site Name"); got[0] != "Floor 1" {
-		t.Errorf("Site Name = %v, want Floor 1", got[0])
+	if got := fieldValues(t, dr, "Site Name"); got[0] != "Graz" {
+		t.Errorf("Site Name = %v, want Graz", got[0])
 	}
 }
 
@@ -127,8 +127,8 @@ func TestIssueSiteNames_WithoutSiteList(t *testing.T) {
 	}
 	names := fieldValues(t, dr, "Site Name")
 	parents := fieldValues(t, dr, "Parent Site")
-	wantNames := []string{"Floor 1", "HQ", "Floor 1", "Graz"}
-	wantParents := []string{"HQ", "Wien", "HQ", "Österreich"}
+	wantNames := []string{"Graz", "Floor 1", "HQ", "Floor 1"} // newest first
+	wantParents := []string{"Österreich", "HQ", "Wien", "HQ"}
 	for i := range wantNames {
 		if names[i] != wantNames[i] || parents[i] != wantParents[i] {
 			t.Errorf("row %d: site %v / parent %v, want %s / %s", i, names[i], parents[i], wantNames[i], wantParents[i])

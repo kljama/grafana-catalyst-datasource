@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -105,7 +106,7 @@ func TestFakeCC_IssuesLimitModes(t *testing.T) {
 	}
 
 	// Without limit the documented default of 10 applies; offset is 1-based.
-	_, _, body := fakeGet(t, f, http.MethodGet, "/dna/data/api/v1/assuranceIssues", tok, url.Values{"offset": {"11"}})
+	_, _, body := fakeGet(t, f, http.MethodGet, "/dna/data/api/v1/assuranceIssues", tok, url.Values{"offset": {"11"}, "sortBy": {"firstOccurredTime"}})
 	if got := fakeResponseLen(body); got != 10 {
 		t.Fatalf("default limit: want 10 items, got %d", got)
 	}
@@ -244,8 +245,8 @@ func TestFakeCC_FaultsAndPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("prefix: want 404 without prefix, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("prefix: want the HTML of the web UI without prefix, got %d", resp.StatusCode)
 	}
 
 	if got := len(f.Requests(epToken)); got != 1 {
@@ -268,7 +269,7 @@ func TestFakeCC_QueryDataEndToEnd(t *testing.T) {
 		t.Fatalf("want %d rows, got %d", len(f.Issues), got)
 	}
 	sites := fieldValues(t, dr, "Site Name")
-	want := []string{"Floor 1", "HQ", "Floor 1", "Graz"}
+	want := []string{"Graz", "Floor 1", "HQ", "Floor 1"} // newest first
 	for i, w := range want {
 		if sites[i] != w {
 			t.Errorf("row %d: Site Name = %v, want %s", i, sites[i], w)

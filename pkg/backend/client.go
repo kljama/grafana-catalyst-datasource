@@ -1,10 +1,10 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
+	"errors"
 	"net/http"
 	"net/url"
 
@@ -14,212 +14,208 @@ import (
 // Client handles all direct API interactions with the Catalyst Center.
 // It encapsulates pagination, token refresh, retry logic, and HTTP communication.
 type Client struct {
-	httpClient *http.Client
-	tm         *tokenManager
-	inst       *dsInstance
+	settings *InstanceSettings
+	up       *upstream
+	tokens   *tokenSource
 }
 
-// NewClient creates a new API client for the given datasource instance.
-func NewClient(httpClient *http.Client, tm *tokenManager, inst *dsInstance) *Client {
-	return &Client{
-		httpClient: httpClient,
-		tm:         tm,
-		inst:       inst,
-	}
+// NewClient creates the API client of one datasource instance.
+func NewClient(httpClient *http.Client, settings *InstanceSettings) *Client {
+	up := newUpstream(httpClient)
+	return &Client{settings: settings, up: up, tokens: newTokenSource(settings, up)}
 }
 
 // issuesPageSize is the largest `limit` the assuranceIssues API accepts. Every
-// published spec version, including Catalyst Center 3.1.6, allows 1..25.
+// published spec version, including Catalyst Center 3.1.6, allows 1..25, and
+// real systems reject larger values.
 const issuesPageSize = 25
 
-// FetchAllIssues retrieves all assurance issues from the API, handling pagination
-// and respecting the specified hard limit.
-func (c *Client) FetchAllIssues(ctx context.Context, issuesURL string, qm QueryModel, hardLimit int64) ([]map[string]any, error) {
-	allIssues := make([]map[string]any, 0, min(int(hardLimit), 1000))
+// siteHealthPageSize is the largest `limit` of the site-health API.
+const siteHealthPageSize = 50
 
-	// If no sites are selected, run one global query.
-	// If sites are selected, we will iterate and run a query for each site.
-	// This is because the API doesn't support OR logic for multiple site IDs with other filters.
-	siteIDsToQuery := qm.SiteID
-	if len(siteIDsToQuery) == 0 {
-		siteIDsToQuery = []string{""} // One empty ID to trigger a single global query
-		log.DefaultLogger.Info("No sites selected, performing a global query")
-	} else {
-		log.DefaultLogger.Info("Sites selected, querying each site individually", "siteIDs", siteIDsToQuery)
-	}
-
-siteQueryLoop:
-	for _, siteID := range siteIDsToQuery {
-		queryModelForSite := qm
-		if siteID != "" {
-			queryModelForSite.SiteID = []string{siteID} // Query for one site at a time
-		} else {
-			queryModelForSite.SiteID = []string{} // Global query
-		}
-
-		offsetForSite := 0
-		for {
-			if int64(len(allIssues)) >= hardLimit {
-				log.DefaultLogger.Info("Hard limit reached, breaking all loops", "totalIssues", len(allIssues), "hardLimit", hardLimit)
-				break siteQueryLoop
-			}
-
-			limitForThisPage := issuesPageSize
-			remaining := int(hardLimit - int64(len(allIssues)))
-			if remaining < limitForThisPage {
-				limitForThisPage = remaining
-			}
-
-			params := buildAssuranceParamsFromQuery(
-				queryModelForSite,
-				qm.TimeRange.From.UnixMilli(),
-				qm.TimeRange.To.UnixMilli(),
-				limitForThisPage,
-				offsetForSite+1,
-			)
-
-			// Fetch one page of issues
-			issues, err := c.fetchIssuesPage(ctx, issuesURL, params)
-			if err != nil {
-				return allIssues, err
-			}
-
-			if len(issues) == 0 {
-				log.DefaultLogger.Info("Received 0 issues, ending pagination for this site.", "siteId", siteID)
-				break
-			}
-
-			allIssues = append(allIssues, issues...)
-			log.DefaultLogger.Info("Total issues collected so far", "count", len(allIssues))
-
-			// A short page is the last one. Compare against what was requested,
-			// not the page size: the last page before the hard limit asks for less.
-			if len(issues) < limitForThisPage {
-				log.DefaultLogger.Info("Received fewer issues than requested, ending pagination for this site.", "siteId", siteID, "count", len(issues), "requested", limitForThisPage)
-				break
-			}
-			offsetForSite += len(issues)
-		}
-	}
-
-	log.DefaultLogger.Info("Data fetching complete", "totalIssues", len(allIssues))
-	return allIssues, nil
+// pageQuery describes a paged list request.
+type pageQuery[T any] struct {
+	api      string
+	endpoint string
+	// pageSizes are tried in order: after a gateway error the same page is
+	// requested again with the next smaller size.
+	pageSizes []int
+	maxItems  int // 0: no limit
+	maxPages  int
+	params    func(limit, offset int) url.Values
+	key       func(T) string // identifies an item; "" if it has no identity
 }
 
-// fetchIssuesPage retrieves a single page of issues from the API.
-// It handles token acquisition, retry on auth failures, and error handling.
-func (c *Client) fetchIssuesPage(ctx context.Context, issuesURL string, params url.Values) ([]map[string]any, error) {
-	// Get a valid token
-	token, err := c.tm.getToken(ctx, c.inst.UID, c.inst.Settings, c.httpClient)
-	if err != nil {
-		log.DefaultLogger.Error("Failed to get token", "err", err)
-		return nil, fmt.Errorf("token: %w", err)
-	}
-
-	reqURL := issuesURL + "?" + params.Encode()
-	httpReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-	httpReq.Header.Set("X-Auth-Token", token)
-
-	log.DefaultLogger.Info("Requesting assurance issues", "url", reqURL)
-	httpResp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		log.DefaultLogger.Error("HTTP request failed", "err", err)
-		return nil, fmt.Errorf("issues request failed: %w", err)
-	}
-	body, _ := io.ReadAll(httpResp.Body)
-	httpResp.Body.Close()
-	log.DefaultLogger.Info("Received response", "status", httpResp.Status)
-	log.DefaultLogger.Debug("Response body", "body", string(body))
-
-	// Handle token refresh on 401/403
-	if httpResp.StatusCode == http.StatusUnauthorized || httpResp.StatusCode == http.StatusForbidden {
-		log.DefaultLogger.Warn("Unauthorized; refreshing token and retrying")
-		c.tm.set(c.inst.UID, "") // Force refresh
-		token, err = c.tm.getToken(ctx, c.inst.UID, c.inst.Settings, c.httpClient)
-		if err != nil {
-			log.DefaultLogger.Error("Failed to get token on retry", "err", err)
-			return nil, fmt.Errorf("token refresh: %w", err)
+// fetchPages reads a paged list (offset from 1). incomplete reports that the
+// list was cut by maxItems or maxPages, or because the server repeats a page.
+// Items that move to the next page while reading are returned once.
+func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []T, incomplete bool, err error) {
+	seen := map[string]struct{}{}
+	offset, size, total := 1, 0, 0
+	for page := 0; page < q.maxPages; page++ {
+		limit := q.pageSizes[size]
+		if q.maxItems > 0 {
+			limit = min(limit, q.maxItems-len(items))
 		}
-		httpReq, _ = http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-		httpReq.Header.Set("X-Auth-Token", token)
-		httpResp, err = c.httpClient.Do(httpReq)
+		resp, err := c.get(ctx, q.api, q.endpoint, q.params(limit, offset))
 		if err != nil {
-			log.DefaultLogger.Error("HTTP request failed on retry", "err", err)
-			return nil, fmt.Errorf("issues request retry failed: %w", err)
+			var ae *apiError
+			if errors.As(err, &ae) && isGatewayStatus(ae.status) && size < len(q.pageSizes)-1 {
+				size++
+				log.DefaultLogger.Debug("Retrying with a smaller page", "api", q.api, "limit", q.pageSizes[size])
+				continue
+			}
+			return nil, false, err
 		}
-		body, _ = io.ReadAll(httpResp.Body)
-		httpResp.Body.Close()
-		log.DefaultLogger.Info("Received response on retry", "status", httpResp.Status)
-		log.DefaultLogger.Debug("Response body on retry", "body", string(body))
-	}
+		if total += len(resp.body); total > maxListBytes {
+			return nil, false, tooLargeError(q.api)
+		}
+		list, err := decodeList[T](q.api, resp)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(list) > limit {
+			list = list[:limit]
+		}
 
-	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		log.DefaultLogger.Error("API returned non-2xx status", "status", httpResp.Status, "body", string(body))
-		return nil, fmt.Errorf("issues endpoint returned %s: %s", httpResp.Status, string(body))
+		before := len(items)
+		for _, it := range list {
+			if k := q.key(it); k != "" {
+				if _, dup := seen[k]; dup {
+					continue
+				}
+				seen[k] = struct{}{}
+			}
+			items = append(items, it)
+		}
+		switch {
+		case len(list) < limit: // a short page is the last one
+			return items, false, nil
+		case len(items) == before:
+			log.DefaultLogger.Warn("Catalyst Center repeats a page, stopping", "api", q.api, "offset", offset)
+			return items, true, nil
+		case q.maxItems > 0 && len(items) >= q.maxItems:
+			return items, true, nil
+		}
+		offset += len(list)
 	}
+	log.DefaultLogger.Warn("Page limit reached", "api", q.api, "pages", q.maxPages)
+	return items, true, nil
+}
 
-	// Parse the response
-	var env IssuesEnvelope
-	var arr []map[string]any
-	if err := json.Unmarshal(body, &env); err == nil && len(env.Response) > 0 {
-		arr = env.Response
-	} else {
-		// If the envelope unmarshal fails, try unmarshalling directly into a slice
-		_ = json.Unmarshal(body, &arr)
+// decodeList reads a list answer: {"response": [...]} or a plain array. Any other
+// 2xx answer is an error: Catalyst Center answers unknown paths with 200 and the
+// HTML of its web UI, and so do login pages of proxies.
+//
+// The first byte decides between the two forms, so a page is decoded only once.
+func decodeList[T any](api string, r *response) ([]T, error) {
+	notAPI := &apiError{api: api, msg: "answered with something else than API data, for example a web page; check the base URL and any proxy in between"}
+	trimmed := bytes.TrimSpace(r.body)
+	if len(trimmed) == 0 {
+		return nil, notAPI
 	}
-	log.DefaultLogger.Info("Parsed issues from response", "count", len(arr))
+	switch trimmed[0] {
+	case '[':
+		var list []T
+		if json.Unmarshal(trimmed, &list) != nil {
+			return nil, notAPI
+		}
+		return list, nil
+	case '{':
+		var env struct {
+			Response []T `json:"response"`
+		}
+		if json.Unmarshal(trimmed, &env) != nil {
+			return nil, notAPI
+		}
+		if len(env.Response) == 0 { // an empty list, or no list at all?
+			var probe struct {
+				Response json.RawMessage `json:"response"`
+			}
+			if json.Unmarshal(trimmed, &probe) != nil || len(probe.Response) == 0 {
+				return nil, notAPI
+			}
+		}
+		return env.Response, nil
+	}
+	return nil, notAPI
+}
 
-	return arr, nil
+// isGatewayStatus reports whether status is a gateway error that a smaller
+// request may avoid.
+func isGatewayStatus(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
+
+// FetchAllIssues returns up to limit assurance issues, the most recent first. All
+// sites go into one request series. incomplete reports that there may be more.
+func (c *Client) FetchAllIssues(ctx context.Context, qm QueryModel, limit int) (issues []map[string]any, incomplete bool, err error) {
+	endpoint, err := IssuesURL(c.settings.BaseURL)
+	if err != nil {
+		return nil, false, err
+	}
+	from, to := qm.TimeRange.From.UnixMilli(), qm.TimeRange.To.UnixMilli()
+	issues, incomplete, err = fetchPages(ctx, c, pageQuery[map[string]any]{
+		api:       apiIssues,
+		endpoint:  endpoint,
+		pageSizes: []int{issuesPageSize},
+		maxItems:  limit,
+		// One spare page for issues that move while reading.
+		maxPages: (limit+issuesPageSize-1)/issuesPageSize + 1,
+		params: func(limit, offset int) url.Values {
+			return buildAssuranceParamsFromQuery(qm, from, to, limit, offset)
+		},
+		key: func(it map[string]any) string { return getMapStr(it, "issueId") },
+	})
+	return issues, incomplete, explainIssuesError(err, from, to)
+}
+
+// explainIssuesError adds a hint to the 400 that the issues API sends for a time
+// range of more than 180 days.
+func explainIssuesError(err error, fromMs, toMs int64) error {
+	var ae *apiError
+	if errors.As(err, &ae) && ae.status == http.StatusBadRequest &&
+		(ae.code == "2007" || (fromMs > 0 && toMs-fromMs > maxIssueRange.Milliseconds())) {
+		ae.msg = "the time range is longer than 180 days, the maximum of this API; choose a shorter time range"
+	}
+	return err
 }
 
 // FetchAllSiteHealth retrieves all site health data from the API, handling pagination.
-func (c *Client) FetchAllSiteHealth(ctx context.Context, siteHealthURL *url.URL, qm QueryModel) ([]map[string]any, error) {
-	var allSiteHealthData []map[string]any
-	pageSize := 50 // As per API doc, max is 50
-	offset := 0
-
-	for {
-		params := buildSiteHealthParamsFromQuery(qm, qm.TimeRange.To.UnixMilli(), pageSize, offset+1)
-		reqURL := siteHealthURL.String() + "?" + params.Encode()
-
-		token, err := c.tm.getToken(ctx, c.inst.UID, c.inst.Settings, c.httpClient)
-		if err != nil {
-			return nil, fmt.Errorf("token: %w", err)
-		}
-
-		httpReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-		httpReq.Header.Set("X-Auth-Token", token)
-
-		httpResp, err := c.httpClient.Do(httpReq)
-		if err != nil {
-			return nil, fmt.Errorf("site health request failed: %w", err)
-		}
-
-		body, _ := io.ReadAll(httpResp.Body)
-		httpResp.Body.Close()
-
-		if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-			return nil, fmt.Errorf("site health endpoint returned %s: %s", httpResp.Status, string(body))
-		}
-
-		var envelope struct {
-			Response []map[string]any `json:"response"`
-		}
-		if err := json.Unmarshal(body, &envelope); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal site health response: %w", err)
-		}
-
-		if len(envelope.Response) == 0 {
-			break // No more data
-		}
-
-		allSiteHealthData = append(allSiteHealthData, envelope.Response...)
-
-		if len(envelope.Response) < pageSize {
-			break // Last page
-		}
-		offset += pageSize
+func (c *Client) FetchAllSiteHealth(ctx context.Context, qm QueryModel) (sites []map[string]any, incomplete bool, err error) {
+	endpoint, err := SiteHealthURL(c.settings.BaseURL)
+	if err != nil {
+		return nil, false, err
 	}
+	return fetchPages(ctx, c, pageQuery[map[string]any]{
+		api:       apiSiteHealth,
+		endpoint:  endpoint,
+		pageSizes: []int{siteHealthPageSize},
+		maxPages:  maxListPages,
+		params: func(limit, offset int) url.Values {
+			return buildSiteHealthParamsFromQuery(qm, qm.TimeRange.To.UnixMilli(), limit, offset)
+		},
+		// The aggregate row "All Sites" has no ID.
+		key: func(it map[string]any) string {
+			return firstNonEmpty(getMapStr(it, "siteId"), getMapStr(it, "siteName"))
+		},
+	})
+}
 
-	return allSiteHealthData, nil
+// fetchSites retrieves the whole site list. Page sizes: 500 is the documented
+// maximum, but some Catalyst Center systems answer large pages with a gateway
+// error.
+func (c *Client) fetchSites(ctx context.Context) (sites []Site, incomplete bool, err error) {
+	endpoint, err := SiteURL(c.settings.BaseURL)
+	if err != nil {
+		return nil, false, err
+	}
+	return fetchPages(ctx, c, pageQuery[Site]{
+		api:       apiSites,
+		endpoint:  endpoint,
+		pageSizes: []int{500, 100, 25},
+		maxPages:  maxListPages,
+		params:    pagingParams,
+		key:       func(s Site) string { return s.ID },
+	})
 }

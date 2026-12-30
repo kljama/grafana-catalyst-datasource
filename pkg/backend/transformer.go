@@ -4,170 +4,14 @@
 package backend
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/grafana/grafana-plugin-sdk-go/backend"
-	log "github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
-
-// IssueResponseToDataFrame transforms a list of assurance issues from the API
-// into a Grafana data.Frame. It enriches the data by resolving site IDs to names
-// using the provided SiteTranslator.
-func IssueResponseToDataFrame(
-	ctx context.Context,
-	allIssues []map[string]any,
-	refID string,
-	timeRange backend.TimeRange,
-	hardLimit int64,
-	siteTranslator *SiteTranslator,
-) *data.Frame {
-	// Internal row structure for organizing issue data
-	type row struct {
-		TimeMs     int64
-		ID         string
-		Title      string
-		Severity   string
-		Status     string
-		Category   string
-		Device     string
-		MAC        string
-		Site       string
-		ParentSite string
-		Rule       string
-		Details    string
-	}
-
-	issueRows := make([]row, 0, min(len(allIssues), int(hardLimit)))
-	for _, it := range allIssues[:min(len(allIssues), int(hardLimit))] {
-		getStr := func(k string) string {
-			if v, ok := it[k]; ok && v != nil {
-				if s, ok2 := v.(string); ok2 {
-					return s
-				}
-			}
-			return ""
-		}
-		getNum := func(k string) int64 {
-			if v, ok := it[k]; ok && v != nil {
-				switch x := v.(type) {
-				case float64:
-					return int64(x)
-				case int64:
-					return x
-				case json.Number:
-					n, _ := x.Int64()
-					return n
-				}
-			}
-			return 0
-		}
-
-		// Site names come from the issue itself (siteName, siteHierarchy such as
-		// "Global/Area/Building/Floor"). The site list is only a fallback, so names
-		// still show when it is unavailable.
-		siteIDValue := getStr("siteId")
-		siteNameValue := getStr("siteName")
-		parentSiteNameValue := ""
-		if hierarchy := strings.Split(getStr("siteHierarchy"), "/"); len(hierarchy) > 0 && hierarchy[0] != "" {
-			if siteNameValue == "" {
-				siteNameValue = hierarchy[len(hierarchy)-1]
-			}
-			if len(hierarchy) >= 2 {
-				parentSiteNameValue = hierarchy[len(hierarchy)-2]
-			}
-		}
-		if siteNameValue == "" || parentSiteNameValue == "" {
-			if site, err := siteTranslator.GetSiteByID(ctx, siteIDValue); err == nil {
-				if siteNameValue == "" {
-					siteNameValue = site.Name
-				}
-				if parentSiteNameValue == "" && site.ParentID != "" {
-					if parentSite, err := siteTranslator.GetSiteByID(ctx, site.ParentID); err == nil {
-						parentSiteNameValue = parentSite.Name
-					}
-				}
-			} else {
-				log.DefaultLogger.Debug("site not in the site list", "siteId", siteIDValue, "err", err)
-			}
-		}
-		if siteNameValue == "" {
-			siteNameValue = siteIDValue // last resort: show the ID
-		}
-
-		r := row{
-			TimeMs:     firstNonZero(getNum("timestamp"), getNum("firstOccurredTime"), getNum("startTime")),
-			ID:         firstNonEmpty(getStr("issueId"), getStr("id"), getStr("instanceId")),
-			Title:      firstNonEmpty(getStr("name"), getStr("title"), getStr("issueTitle")),
-			Severity:   firstNonEmpty(getStr("priority"), getStr("severity")),
-			Status:     firstNonEmpty(getStr("issueStatus"), getStr("status")),
-			Category:   firstNonEmpty(getStr("category"), getStr("type")),
-			Device:     firstNonEmpty(getStr("networkDeviceId"), getStr("deviceId"), getStr("deviceIp"), getStr("device")),
-			MAC:        firstNonEmpty(getStr("macAddress"), getStr("clientMac")),
-			Site:       siteNameValue,
-			ParentSite: parentSiteNameValue,
-			Rule:       getStr("ruleId"),
-			Details:    firstNonEmpty(getStr("description"), getStr("details"), getStr("issueDescription")),
-		}
-		if r.TimeMs == 0 {
-			r.TimeMs = timeRange.From.UnixMilli()
-		}
-		issueRows = append(issueRows, r)
-	}
-
-	// Build the Grafana data.Frame.
-	frame := data.NewFrame(refID)
-	fTime := data.NewField("Time", nil, make([]time.Time, 0, len(issueRows)))
-	fID := data.NewField("Issue ID", nil, make([]string, 0, len(issueRows)))
-	fTitle := data.NewField("Title", nil, make([]string, 0, len(issueRows)))
-	fSeverity := data.NewField("Priority", nil, make([]string, 0, len(issueRows)))
-	fStatus := data.NewField("Status", nil, make([]string, 0, len(issueRows)))
-	fCategory := data.NewField("Category", nil, make([]string, 0, len(issueRows)))
-	fDevice := data.NewField("Device ID", nil, make([]string, 0, len(issueRows)))
-	fMAC := data.NewField("MAC", nil, make([]string, 0, len(issueRows)))
-	fSite := data.NewField("Site Name", nil, make([]string, 0, len(issueRows)))
-	fParentSite := data.NewField("Parent Site", nil, make([]string, 0, len(issueRows)))
-	fRule := data.NewField("Rule", nil, make([]string, 0, len(issueRows)))
-	fDetails := data.NewField("Details", nil, make([]string, 0, len(issueRows)))
-
-	for _, r := range issueRows {
-		fTime.Append(time.UnixMilli(r.TimeMs))
-		fID.Append(r.ID)
-		fTitle.Append(r.Title)
-		fSeverity.Append(r.Severity)
-		fStatus.Append(r.Status)
-		fCategory.Append(r.Category)
-		fDevice.Append(r.Device)
-		fMAC.Append(r.MAC)
-		fSite.Append(r.Site)
-		fParentSite.Append(r.ParentSite)
-		fRule.Append(r.Rule)
-		fDetails.Append(r.Details)
-	}
-
-	frame.Fields = append(frame.Fields,
-		fTime, fID, fTitle, fSeverity, fStatus, fCategory, fDevice, fMAC, fSite, fParentSite, fRule, fDetails,
-	)
-
-	if len(issueRows) == 0 {
-		frame.SetMeta(&data.FrameMeta{
-			Notices: []data.Notice{
-				{
-					Severity: data.NoticeSeverityInfo,
-					Text:     "No issues found for the selected time range/filters",
-				},
-			},
-		})
-	}
-
-	return frame
-}
 
 // metricAliases maps common metric query names to their possible alternative field names
 // across different versions and endpoints of Cisco Catalyst Center.
@@ -357,6 +201,11 @@ func SiteHealthResponseToDataFrame(
 			}
 		}
 		sort.Strings(metricsToAdd)
+		// The names come from the server, so their number is not under our control.
+		if len(metricsToAdd) > maxMetrics {
+			addNotices(frame, []string{fmt.Sprintf("Showing the first %d of %d metrics. Select metrics in the query.", maxMetrics, len(metricsToAdd))})
+			metricsToAdd = metricsToAdd[:maxMetrics]
+		}
 	}
 
 	// Helper to determine field type by inspecting all data items

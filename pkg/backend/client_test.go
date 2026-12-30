@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,10 +58,8 @@ func TestClient_FetchAllIssues_SuccessfulFetch(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
 	// Create query model
 	qm := QueryModel{
@@ -73,8 +70,7 @@ func TestClient_FetchAllIssues_SuccessfulFetch(t *testing.T) {
 	}
 
 	// Fetch issues
-	issuesURL := server.URL + "/api/issues"
-	issues, err := client.FetchAllIssues(ctx, issuesURL, qm, 1000)
+	issues, _, err := client.FetchAllIssues(ctx, qm, 1000)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -153,10 +149,8 @@ func TestClient_FetchAllIssues_Pagination(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
 	qm := QueryModel{
 		TimeRange: backend.TimeRange{
@@ -165,8 +159,7 @@ func TestClient_FetchAllIssues_Pagination(t *testing.T) {
 		},
 	}
 
-	issuesURL := server.URL + "/api/issues"
-	issues, err := client.FetchAllIssues(ctx, issuesURL, qm, 1000)
+	issues, _, err := client.FetchAllIssues(ctx, qm, 1000)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -230,18 +223,10 @@ func TestClient_FetchIssuesPage_401Error(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
-	// Create params for single page fetch
-	params := url.Values{}
-	params.Set("limit", "50")
-	params.Set("offset", "1")
-
-	issuesURL := server.URL + "/api/issues"
-	issues, err := client.fetchIssuesPage(ctx, issuesURL, params)
+	issues, _, err := client.FetchAllIssues(ctx, QueryModel{}, 50)
 
 	if err != nil {
 		t.Fatalf("expected no error after retry, got: %v", err)
@@ -254,64 +239,6 @@ func TestClient_FetchIssuesPage_401Error(t *testing.T) {
 	// Should have refreshed token (2 calls: initial + refresh)
 	if tokenRefreshCount != 2 {
 		t.Fatalf("expected token to be refreshed (2 calls), got: %d", tokenRefreshCount)
-	}
-}
-
-// TestClient_FetchIssuesPage_403Error verifies that a 403 error also triggers
-// token refresh and retry logic (similar to 401).
-func TestClient_FetchIssuesPage_403Error(t *testing.T) {
-	ctx := context.Background()
-	firstCall := true
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/auth/token") {
-			w.Header().Set("X-Auth-Token", "test-token")
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		if firstCall {
-			firstCall = false
-			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte("Forbidden"))
-			return
-		}
-
-		response := IssuesEnvelope{
-			Response: []map[string]any{
-				{"issueId": "issue-1", "name": "Success after retry"},
-			},
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response)
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-	inst := &dsInstance{
-		Settings: settings,
-		UID:      "test-instance-1",
-	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
-
-	params := url.Values{}
-	params.Set("limit", "50")
-	params.Set("offset", "1")
-
-	issuesURL := server.URL + "/api/issues"
-	issues, err := client.fetchIssuesPage(ctx, issuesURL, params)
-
-	if err != nil {
-		t.Fatalf("expected no error after retry, got: %v", err)
-	}
-
-	if len(issues) != 1 {
-		t.Fatalf("expected 1 issue, got: %d", len(issues))
 	}
 }
 
@@ -340,17 +267,10 @@ func TestClient_FetchIssuesPage_500Error(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
-	params := url.Values{}
-	params.Set("limit", "50")
-	params.Set("offset", "1")
-
-	issuesURL := server.URL + "/api/issues"
-	_, err := client.fetchIssuesPage(ctx, issuesURL, params)
+	_, _, err := client.FetchAllIssues(ctx, QueryModel{}, 50)
 
 	if err == nil {
 		t.Fatal("expected error for 500 status, got nil")
@@ -389,17 +309,10 @@ func TestClient_FetchIssuesPage_EmptyResponse(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
-	params := url.Values{}
-	params.Set("limit", "50")
-	params.Set("offset", "1")
-
-	issuesURL := server.URL + "/api/issues"
-	issues, err := client.fetchIssuesPage(ctx, issuesURL, params)
+	issues, _, err := client.FetchAllIssues(ctx, QueryModel{}, 50)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -455,10 +368,8 @@ func TestClient_FetchAllIssues_HardLimit(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
 	qm := QueryModel{
 		TimeRange: backend.TimeRange{
@@ -467,9 +378,8 @@ func TestClient_FetchAllIssues_HardLimit(t *testing.T) {
 		},
 	}
 
-	issuesURL := server.URL + "/api/issues"
 	// Set hard limit to 75
-	issues, err := client.FetchAllIssues(ctx, issuesURL, qm, 75)
+	issues, _, err := client.FetchAllIssues(ctx, qm, 75)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -545,10 +455,8 @@ func TestClient_FetchAllSiteHealth_SuccessfulFetch(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
 	qm := QueryModel{
 		TimeRange: backend.TimeRange{
@@ -557,8 +465,7 @@ func TestClient_FetchAllSiteHealth_SuccessfulFetch(t *testing.T) {
 		},
 	}
 
-	siteHealthURL, _ := url.Parse(server.URL + "/api/site-health")
-	siteHealthData, err := client.FetchAllSiteHealth(ctx, siteHealthURL, qm)
+	siteHealthData, _, err := client.FetchAllSiteHealth(ctx, qm)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -605,10 +512,8 @@ func TestClient_FetchAllSiteHealth_EmptyResponse(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
 	qm := QueryModel{
 		TimeRange: backend.TimeRange{
@@ -617,8 +522,7 @@ func TestClient_FetchAllSiteHealth_EmptyResponse(t *testing.T) {
 		},
 	}
 
-	siteHealthURL, _ := url.Parse(server.URL + "/api/site-health")
-	siteHealthData, err := client.FetchAllSiteHealth(ctx, siteHealthURL, qm)
+	siteHealthData, _, err := client.FetchAllSiteHealth(ctx, qm)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -626,83 +530,6 @@ func TestClient_FetchAllSiteHealth_EmptyResponse(t *testing.T) {
 
 	if len(siteHealthData) != 0 {
 		t.Fatalf("expected 0 items, got: %d", len(siteHealthData))
-	}
-}
-
-// TestClient_FetchAllIssues_WithSiteIDs verifies that when site IDs are provided,
-// the client queries each site individually.
-func TestClient_FetchAllIssues_WithSiteIDs(t *testing.T) {
-	ctx := context.Background()
-	queriedSites := make(map[string]int)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/auth/token") {
-			w.Header().Set("X-Auth-Token", "test-token")
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		// Track which siteId was queried
-		siteID := r.URL.Query().Get("siteId")
-		queriedSites[siteID]++
-
-		// Return different issues based on site
-		var response IssuesEnvelope
-		switch siteID {
-		case "site-1":
-			response.Response = []map[string]any{
-				{"issueId": "issue-1-1", "siteId": "site-1"},
-				{"issueId": "issue-1-2", "siteId": "site-1"},
-			}
-		case "site-2":
-			response.Response = []map[string]any{
-				{"issueId": "issue-2-1", "siteId": "site-2"},
-			}
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response)
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-	inst := &dsInstance{
-		Settings: settings,
-		UID:      "test-instance-1",
-	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
-
-	qm := QueryModel{
-		SiteID: []string{"site-1", "site-2"},
-		TimeRange: backend.TimeRange{
-			From: time.Now().Add(-1 * time.Hour),
-			To:   time.Now(),
-		},
-	}
-
-	issuesURL := server.URL + "/api/issues"
-	issues, err := client.FetchAllIssues(ctx, issuesURL, qm, 1000)
-
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-
-	// Should get 2 issues from site-1 + 1 issue from site-2 = 3 total
-	if len(issues) != 3 {
-		t.Fatalf("expected 3 issues, got: %d", len(issues))
-	}
-
-	// Should have queried both sites
-	if queriedSites["site-1"] != 1 {
-		t.Fatalf("expected site-1 to be queried once, got: %d", queriedSites["site-1"])
-	}
-	if queriedSites["site-2"] != 1 {
-		t.Fatalf("expected site-2 to be queried once, got: %d", queriedSites["site-2"])
 	}
 }
 
@@ -734,17 +561,10 @@ func TestClient_FetchIssuesPage_ResponseWithoutEnvelope(t *testing.T) {
 	}
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
-	tm := newTokenManager()
-	client := NewClient(server.Client(), tm, inst)
+	client := NewClient(server.Client(), inst.Settings)
 
-	params := url.Values{}
-	params.Set("limit", "50")
-	params.Set("offset", "1")
-
-	issuesURL := server.URL + "/api/issues"
-	issues, err := client.fetchIssuesPage(ctx, issuesURL, params)
+	issues, _, err := client.FetchAllIssues(ctx, QueryModel{}, 50)
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)

@@ -155,6 +155,7 @@ func newFakeCC(t *testing.T) *fakeCC {
 	f := &fakeCC{
 		t:                    t,
 		BadGatewayAboveLimit: map[fakeEndpoint]int{},
+		LimitMode:            limitStrict,
 		Username:             "admin",
 		Password:             "secret",
 		Sites:                fakeDefaultSites(),
@@ -306,8 +307,8 @@ func (f *fakeCC) issue(n int, s fakeSite, name, summary, priority, status, entit
 		"description":            summary + ".",
 		"priority":               priority,
 		"severity":               "medium",
-		"deviceType":             "switch",
-		"category":               "Device",
+		"deviceType":             "access",
+		"category":               "device",
 		"entityType":             entityType,
 		"entityId":               entityID,
 		"firstOccurredTime":      first,
@@ -331,12 +332,12 @@ func (f *fakeCC) defaultIssues() []map[string]any {
 	grazFloor := f.site("Global/Österreich/Graz/HQ/Floor 1")
 	graz := f.site("Global/Österreich/Graz")
 
-	global := f.issue(4, graz, "global_ap_disconnect_trigger", `Many APs at "Graz" disconnected`, "P1", "resolved", "networkDevice", fakeUUID(104))
+	global := f.issue(4, graz, "global_ap_disconnect_trigger", `Many APs at "Graz" disconnected`, "P1", "resolved", "network device", fakeUUID(104))
 	global["isGlobal"] = true
 	return []map[string]any{
-		f.issue(1, wienFloor, "switch_cpu_high", `Network device "sw-wien-01" is experiencing high CPU utilization`, "P2", "active", "networkDevice", fakeUUID(101)),
+		f.issue(1, wienFloor, "switch_cpu_high", `Network device "sw-wien-01" is experiencing high CPU utilization`, "P2", "active", "network device", fakeUUID(101)),
 		f.issue(2, wienHQ, "client_poor_rssi", `Client "68:ca:e4:79:3f:20" has a poor signal`, "P3", "active", "client", "68:ca:e4:79:3f:20"),
-		f.issue(3, grazFloor, "ap_down", `AP "ap-graz-01" went down`, "P2", "active", "networkDevice", "a0:b1:c2:d3:e4:f5"),
+		f.issue(3, grazFloor, "ap_down", `AP "ap-graz-01" went down`, "P2", "active", "network device", "a0:b1:c2:d3:e4:f5"),
 		global,
 	}
 }
@@ -347,7 +348,7 @@ func (f *fakeCC) addIssues(n int, s fakeSite) []map[string]any {
 	var added []map[string]any
 	for i := 0; i < n; i++ {
 		k := start + i
-		added = append(added, f.issue(k, s, fmt.Sprintf("generated_issue_%d", k), fmt.Sprintf("Generated issue %d", k), "P2", "active", "networkDevice", fakeUUID(10000+k)))
+		added = append(added, f.issue(k, s, fmt.Sprintf("generated_issue_%d", k), fmt.Sprintf("Generated issue %d", k), "P2", "active", "network device", fakeUUID(10000+k)))
 	}
 	f.Issues = append(f.Issues, added...)
 	return added
@@ -359,14 +360,14 @@ func (f *fakeCC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if f.Prefix != "" {
 		if !strings.HasPrefix(path, f.Prefix+"/") {
-			writeFakeError(w, http.StatusNotFound, "not found")
+			writeFakeUnknownPath(w, path)
 			return
 		}
 		path = strings.TrimPrefix(path, f.Prefix)
 	}
 	ep, ok := fakeEndpointPaths[path]
 	if !ok {
-		writeFakeError(w, http.StatusNotFound, "not found")
+		writeFakeUnknownPath(w, path)
 		return
 	}
 
@@ -392,8 +393,7 @@ func (f *fakeCC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeFakeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 		return
 	case html:
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte("<html><body>Please log in</body></html>"))
+		writeFakeHTML(w)
 		return
 	}
 
@@ -409,7 +409,7 @@ func (f *fakeCC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	valid := f.tokens[r.Header.Get("X-Auth-Token")]
 	f.mu.Unlock()
 	if !valid {
-		writeFakeError(w, http.StatusUnauthorized, "invalid token")
+		writeFakeError(w, http.StatusUnauthorized, "Bad token; invalid JSON")
 		return
 	}
 
@@ -433,14 +433,6 @@ func writeFakeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// writeFakeError writes the Catalyst Center error envelope.
-func writeFakeError(w http.ResponseWriter, status int, msg string) {
-	writeFakeJSON(w, status, map[string]any{
-		"response": []any{map[string]any{"errorCode": status, "message": msg, "detail": msg}},
-		"version":  "1.0",
-	})
-}
-
 func (f *fakeCC) handleToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeFakeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -456,7 +448,7 @@ func (f *fakeCC) handleToken(w http.ResponseWriter, r *http.Request) {
 	tok := fmt.Sprintf("fake-token-%d", f.tokenSeq)
 	f.tokens[tok] = true
 	f.mu.Unlock()
-	writeFakeJSON(w, http.StatusOK, map[string]any{"Token": tok})
+	writeFakeJSON(w, http.StatusOK, map[string]any{"Token": tok, "message": "ok"})
 }
 
 // paging validates limit and offset for ep according to LimitMode.
@@ -466,7 +458,7 @@ func (f *fakeCC) paging(w http.ResponseWriter, ep fakeEndpoint, q url.Values) (o
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			writeFakeError(w, http.StatusBadRequest, "invalid limit")
+			writeFakeUnparsable(w, ep)
 			return 0, 0, false
 		}
 		limit = n
@@ -474,7 +466,7 @@ func (f *fakeCC) paging(w http.ResponseWriter, ep fakeEndpoint, q url.Values) (o
 	if v := q.Get("offset"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			writeFakeError(w, http.StatusBadRequest, "invalid offset")
+			writeFakeUnparsable(w, ep)
 			return 0, 0, false
 		}
 		offset = n
@@ -486,11 +478,11 @@ func (f *fakeCC) paging(w http.ResponseWriter, ep fakeEndpoint, q url.Values) (o
 	switch f.LimitMode {
 	case limitStrict:
 		if limit < 1 || limit > spec.max {
-			writeFakeError(w, http.StatusBadRequest, fmt.Sprintf("limit must be between 1 and %d", spec.max))
+			writeFakePagingError(w, ep, "limit", spec.max)
 			return 0, 0, false
 		}
 		if offset < 1 {
-			writeFakeError(w, http.StatusBadRequest, "offset must be at least 1")
+			writeFakePagingError(w, ep, "offset", 100000)
 			return 0, 0, false
 		}
 	case limitCap:
@@ -590,9 +582,12 @@ func sortItems(items []map[string]any, field, order string) {
 
 // handleIssues serves GET /dna/data/api/v1/assuranceIssues. Filters: siteId,
 // siteHierarchyId, siteName, siteHierarchy (wildcards), priority and status
-// (case-insensitive), networkDeviceId and macAddress (matched against entityId),
+// (case-sensitive), networkDeviceId and macAddress (matched against entityId),
 // name, isGlobal. startTime, endTime and aiDriven are recorded but not applied.
 func (f *fakeCC) handleIssues(w http.ResponseWriter, q url.Values) {
+	if !checkFakeIssueParams(w, q) {
+		return
+	}
 	offset, limit, ok := f.paging(w, epIssues, q)
 	if !ok {
 		return
@@ -603,8 +598,8 @@ func (f *fakeCC) handleIssues(w http.ResponseWriter, q url.Values) {
 			!matchesAny(q["siteHierarchyId"], fakeString(is, "siteHierarchyId"), false) ||
 			!matchesAny(q["siteName"], fakeString(is, "siteName"), false) ||
 			!matchesAny(q["siteHierarchy"], fakeString(is, "siteHierarchy"), false) ||
-			!matchesAny(q["priority"], fakeString(is, "priority"), true) ||
-			!matchesAny(q["status"], fakeString(is, "status"), true) ||
+			!matchesAny(q["priority"], fakeString(is, "priority"), false) ||
+			!matchesAny(q["status"], fakeString(is, "status"), false) ||
 			!matchesAny(q["networkDeviceId"], fakeString(is, "entityId"), false) ||
 			!matchesAny(q["macAddress"], fakeString(is, "entityId"), true) ||
 			!matchesAny(q["name"], fakeString(is, "name"), false) {
@@ -617,11 +612,15 @@ func (f *fakeCC) handleIssues(w http.ResponseWriter, q url.Values) {
 		}
 		matched = append(matched, is)
 	}
-	sortItems(matched, q.Get("sortBy"), q.Get("order"))
+	sortBy, order := q.Get("sortBy"), firstNonEmpty(q.Get("order"), "asc")
+	if sortBy == "" {
+		sortBy = "name"
+	}
+	sortItems(matched, sortBy, order)
 	page := pageOf(matched, offset, limit)
 	writeFakeJSON(w, http.StatusOK, map[string]any{
 		"response": page,
-		"page":     map[string]any{"limit": limit, "offset": offset, "count": len(page)},
+		"page":     map[string]any{"limit": limit, "offset": offset, "count": len(page), "sortBy": []any{map[string]any{"name": sortBy, "order": order}}},
 		"version":  "1.0",
 	})
 }
@@ -632,9 +631,17 @@ func (f *fakeCC) handleSites(w http.ResponseWriter, q url.Values) {
 	if !ok {
 		return
 	}
+	if len(q["type"]) > 1 {
+		writeFakeIntentError(w, "The 'type' parameter you specified must match one of global,area,building,floor.")
+		return
+	}
 	var items []map[string]any
 	for _, s := range f.Sites {
 		if !matchesAny(q["name"], s.Name, false) || !matchesAny(q["nameHierarchy"], f.nameHierarchy(s), false) || !matchesAny(q["type"], s.Type, false) {
+			continue
+		}
+		if s.ParentID == "" { // Global has no hierarchy fields
+			items = append(items, map[string]any{"id": s.ID, "name": s.Name, "type": s.Type})
 			continue
 		}
 		items = append(items, map[string]any{
@@ -718,7 +725,7 @@ func (f *fakeCC) handleSiteHealthSummaries(w http.ResponseWriter, q url.Values) 
 	notReady := f.dataNotReady
 	f.mu.Unlock()
 	if notReady && q.Get("endTime") != "" {
-		writeFakeError(w, http.StatusBadRequest, "Data is not ready for the requested endTime. Recommended endTime: "+strconv.FormatInt(fakeIssueTime, 10))
+		writeFakeDataError(w, 14006, "Data is not ready for the requested endTime. Recommended endTime: "+strconv.FormatInt(fakeIssueTime, 10))
 		return
 	}
 	offset, limit, ok := f.paging(w, epSiteHealthSummaries, q)
