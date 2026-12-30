@@ -120,14 +120,21 @@ func (u *upstream) send(api string, req *http.Request) (*response, error) {
 	// The limit counts bytes after decompression.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if len(body) > maxBodyBytes || errors.Is(err, httpclient.ErrResponseBodyTooLarge) {
-		log.DefaultLogger.Warn("Catalyst Center answer is too large", "api", api, "path", req.URL.Path)
+		log.DefaultLogger.Warn("Catalyst Center answer is too large", "api", api, "path", apiPath(req))
 		return nil, tooLargeError(api)
 	}
 	if err != nil {
 		return fail(err)
 	}
-	log.DefaultLogger.Debug("Catalyst Center request", "api", api, "path", req.URL.Path, "status", resp.StatusCode, "bytes", len(body), "duration", time.Since(start).String())
+	log.DefaultLogger.Debug("Catalyst Center request", "api", api, "path", apiPath(req), "status", resp.StatusCode, "bytes", len(body), "duration", time.Since(start).String())
 	return &response{status: resp.StatusCode, header: resp.Header, body: body}, nil
+}
+
+// apiPath is the path of a request for the log, without the proxy prefix. The prefix
+// is a part of the base URL, which can be a mistyped password (ADR-0014).
+func apiPath(req *http.Request) string {
+	p := req.URL.Path
+	return p[max(0, strings.LastIndex(p, "/dna/")):]
 }
 
 func tooLargeError(api string) error {
@@ -174,7 +181,7 @@ func transportError(api string, req *http.Request, err error, unsent bool) error
 	case errors.As(err, &opErr):
 		showCause = true
 	}
-	args := []any{"api", api, "path", req.URL.Path, "reason", msg}
+	args := []any{"api", api, "path", apiPath(req), "reason", msg}
 	if showCause {
 		args = append(args, "err", excerpt(err.Error(), requestSecrets(req)...))
 	}
@@ -190,7 +197,7 @@ func transportError(api string, req *http.Request, err error, unsent bool) error
 // to the log at DEBUG level only.
 func statusError(api string, req *http.Request, r *response) *apiError {
 	e := &apiError{api: api, status: r.status, code: numericErrorCode(r.body)}
-	log.DefaultLogger.Warn("Catalyst Center returned an error", "api", api, "path", req.URL.Path, "status", r.status, "errorCode", e.code)
+	log.DefaultLogger.Warn("Catalyst Center returned an error", "api", api, "path", apiPath(req), "status", r.status, "errorCode", e.code)
 	log.DefaultLogger.Debug("Catalyst Center error body", "api", api, "excerpt", excerpt(string(r.body), requestSecrets(req)...))
 	return e
 }

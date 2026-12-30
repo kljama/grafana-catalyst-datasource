@@ -130,7 +130,7 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
         />
       </Field>
 
-      {/* Catalyst Base URL field. Proxy prefixes before /dna are preserved. */}
+      {/* Catalyst Base URL field. A path is the prefix of a reverse proxy (ADR-0014). */}
       <Field
         label={
           <span>
@@ -141,7 +141,7 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
             />
           </span>
         }
-        description="https://<host> . Proxy prefixes before /dna are preserved."
+        description="https://<host>, or https://<gateway>/<path> if a reverse proxy serves Catalyst Center below a path. A part from /dna on is ignored."
         invalid={validationError?.includes('Base URL')}
         error={validationError?.includes('not a valid URL') ? 'Invalid Base URL format' : undefined}
       >

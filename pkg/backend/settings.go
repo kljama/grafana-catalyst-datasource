@@ -247,34 +247,22 @@ func validateBaseURL(base string, allowHTTP bool) error {
 	return nil
 }
 
-// dnacPrefix extracts any reverse-proxy prefix that appears BEFORE the /dna path segment.
-// This is crucial for ensuring API calls are correctly routed when Catalyst Center
-// is behind a reverse proxy.
-// Example:
+// dnacPrefix returns the path below which a reverse proxy serves Catalyst Center:
+// everything before the "dna" segment, or the whole path without one (ADR-0014).
 //
 //	"/proxy/dnac/dna/intent/api/v1" -> "/proxy/dnac"
+//	"/proxy/dnac/"                  -> "/proxy/dnac"
 //	"/dna/intent/api/v1"            -> ""
-//	"/something" (no /dna)          -> ""
 func dnacPrefix(p string) string {
-	if p == "" {
-		return ""
-	}
 	segs := strings.Split(p, "/")
-	idx := -1
-	for i, s := range segs {
-		if s == "dna" {
-			idx = i
-			break
-		}
+	if i := slices.Index(segs, "dna"); i >= 0 {
+		segs = segs[:i]
 	}
-	if idx == -1 {
+	prefix := strings.Trim(strings.Join(segs, "/"), "/")
+	if prefix == "" {
 		return ""
 	}
-	prefix := strings.Join(segs[:idx], "/")
-	if prefix != "" && !strings.HasPrefix(prefix, "/") {
-		prefix = "/" + prefix
-	}
-	return strings.TrimRight(prefix, "/")
+	return "/" + prefix
 }
 
 // API paths of Catalyst Center.
