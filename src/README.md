@@ -4,7 +4,7 @@
 
 Query **Cisco Catalyst Center** (formerly DNA Center) assurance data directly from Grafana. This plugin connects to the Catalyst REST API to fetch network health, alerts, and site information, enabling you to build comprehensive monitoring dashboards.
 
-![Screenshot](https://raw.githubusercontent.com/kljama/grafana-catalyst-datasource/feature/endpoint-filter/src/img/screenshot-1.png)
+![Screenshot](https://raw.githubusercontent.com/kljama/grafana-catalyst-datasource/main/src/img/screenshot-1.png)
 
 ---
 
@@ -40,13 +40,39 @@ Query **Cisco Catalyst Center** (formerly DNA Center) assurance data directly fr
 
 Set up the datasource by providing the following:
 
-- **Base URL**: The root URL of your Catalyst Center instance (e.g., `https://catalyst.example.com`). The plugin handles API paths automatically.
+- **Base URL**: The root URL of your Catalyst Center instance (e.g., `https://catalyst.example.com`). The plugin handles API paths automatically. Do not put a user name or password in the URL.
+- **Allow unencrypted HTTP**: Needed for an `http://` base URL. Credentials are then sent in clear text.
 - **Credentials**:
   - **Username/Password**: For token-based authentication.
   - **API Token (Optional)**: Use a pre-issued token to bypass username/password login.
-- **Skip TLS Verification**: Enable this only for development environments with self-signed certificates.
+- **Verify with CA certificate**, **CA certificate**, **TLS server name**: For a certificate from a private CA. The factory certificate of Catalyst Center needs both the CA certificate and the server name, usually `dragonfly-kong-frontend`, because it comes from a private CA and does not contain the address of the appliance. With only one of the two, the check fails.
+- **Skip TLS Verification**: Turns the certificate check off. Anyone on the network path can then read the credentials. Use it for tests only.
+
+Provisioning example:
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: Catalyst Center
+    type: grafana-catalyst-datasource
+    access: proxy
+    jsonData:
+      baseUrl: https://catalyst.example.com
+      tlsAuthWithCACert: true
+      serverName: dragonfly-kong-frontend
+    secureJsonData:
+      username: $CATALYST_USER
+      password: $CATALYST_PASSWORD
+      tlsCACert: $CATALYST_CA
+```
+
+The names are case-sensitive. Write `true` and `false` without quotes: `"true"` in quotes is an error for the settings above and for `insecureSkipVerify` and `allowInsecureHttp`.
+
+Use a Catalyst Center account with read-only rights. Everyone who can query the data source sees what this account sees.
 
 Click **Save & test** to confirm connectivity.
+
+Grafana caches data source settings for up to 5 seconds. If you edit a data source that is in use, wait 5 seconds and click **Save & test** again: the first test can still check the old address. If you changed the password in Catalyst Center only, wait 10 seconds after the last test, because tests share one login. When you change the address and the password together, the new password can reach the old address during this time. To avoid that, create a new data source for the new address.
 
 ---
 
@@ -56,10 +82,11 @@ Click **Save & test** to confirm connectivity.
 
 - **Site ID**: Filter by site UUID.
 - **Device ID**: Filter by device UUID.
+- **Device IP**: Filter by the IP address of the device.
 - **MAC Address**: Filter by client MAC address.
 - **Priority**: Comma-separated list (e.g., `P1,P2`).
 - **Status**: Comma-separated list (`ACTIVE,RESOLVED,IGNORED`).
-- **Limit**: Maximum number of issues to return.
+- **Limit**: Maximum number of issues to return, newest first. Default 100, at most 1000. The panel shows a notice when the default or the maximum cuts the result.
 
 ### Site Health Endpoint
 
@@ -79,11 +106,13 @@ Use the following functions in the Variable Query Editor to create dynamic filte
 - `devices(search:"<text>")`: Fetches unique device IDs from recent issues.
 - `macs(search:"<text>")`: Fetches unique MAC addresses from recent issues.
 
+A variable with an empty value, for example an empty text box or a query variable without options, removes its filter: the panel then shows the data of **all** sites (or devices, or MAC addresses), without a notice. A filter with a variable that does not exist is not removed: depending on the field, the panel shows an error or an empty table.
+
 ---
 
 ## Troubleshooting
 
-For common issues and solutions, see [TROUBLESHOOTING.md](../TROUBLESHOOTING.md).
+For problems, open an [issue](https://github.com/kljama/grafana-catalyst-datasource/issues). Report vulnerabilities [privately](https://github.com/kljama/grafana-catalyst-datasource/security/advisories/new).
 
 ### Quick Debugging
 
@@ -94,11 +123,20 @@ localStorage.setItem('catalyst_log_level', 'DEBUG');
 
 Then reload Grafana and check browser console for detailed logs.
 
+Error messages show the API name, the HTTP status and the numeric error code of Catalyst Center. To see an excerpt of the answer, set the Grafana log level to `debug`. The target of a refused redirect is in the Grafana server log. Grafana's "Download diagnostics" contains no requests of this plugin, because they carry the service token. The time range of an issues query can be at most 180 days.
+
+Common messages:
+
+- **site 'X' not found**: The query filters by a site name that Catalyst Center does not have, or by a dashboard variable that does not exist. A variable with an empty value is no error, see [Template Variables](#template-variables).
+- **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.
+- **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.
+- **the data source setting jsonData.… must be …**: A provisioned setting has the wrong type, for example `"true"` in quotes.
+
 ---
 
 ## Development
 
-For developers contributing to this plugin, see [DEVELOPER_GUIDE.md](../DEVELOPER_GUIDE.md).
+For developers contributing to this plugin, see [DEVELOPER_GUIDE.md](https://github.com/kljama/grafana-catalyst-datasource/blob/main/DEVELOPER_GUIDE.md).
 
 ### Quick Start
 
@@ -121,10 +159,8 @@ npm run build
 ## Documentation
 
 - **User Guide**: This file (README.md)
-- **Developer Guide**: [DEVELOPER_GUIDE.md](../DEVELOPER_GUIDE.md)
-- **Troubleshooting**: [TROUBLESHOOTING.md](../TROUBLESHOOTING.md)
-- **Enhancement Plan**: [enhance_grafana_datasource.md](../enhance_grafana_datasource.md)
-- **Changelog**: [CHANGELOG.md](../CHANGELOG.md)
+- **Developer Guide**: [DEVELOPER_GUIDE.md](https://github.com/kljama/grafana-catalyst-datasource/blob/main/DEVELOPER_GUIDE.md)
+- **Changelog**: [CHANGELOG.md](https://github.com/kljama/grafana-catalyst-datasource/blob/main/CHANGELOG.md)
 
 ---
 

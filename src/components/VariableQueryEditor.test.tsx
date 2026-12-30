@@ -3,6 +3,7 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import VariableQueryEditor from './VariableQueryEditor';
+import { plugin } from '../module';
 import type { CatalystVariableQuery } from '../types';
 
 describe('VariableQueryEditor', () => {
@@ -414,6 +415,46 @@ describe('VariableQueryEditor', () => {
       rerender(<VariableQueryEditor query={newQuery} onChange={mockOnChange} />);
       
       expect(screen.getByText('Search (optional)')).toBeInTheDocument();
+    });
+  });
+
+  describe('Saved forms', () => {
+    it('is registered in the plugin', () => {
+      expect(plugin.components.VariableQueryEditor).toBe(VariableQueryEditor);
+    });
+
+    it.each([
+      ['issueStatuses()', 'Issue Statuses', 'issueStatuses()'],
+      ['sites(search:"branch a")', 'Sites', 'sites(search:"branch a")'],
+    ])('reads the text form %s and saves nothing until a change', (query, label, definition) => {
+      render(<VariableQueryEditor query={query} onChange={mockOnChange} />);
+      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(screen.getByDisplayValue(definition)).toBeInTheDocument();
+      expect(mockOnChange).not.toHaveBeenCalled();
+    });
+
+    it('does not change a saved v1.0.5 object on opening', () => {
+      render(<VariableQueryEditor query={{ type: 'macs', search: '00:11' }} onChange={mockOnChange} />);
+      expect(mockOnChange).not.toHaveBeenCalled();
+    });
+
+    it.each([[''], [undefined]])('saves the shown type for a new variable (query %j)', (query) => {
+      render(<VariableQueryEditor query={query} onChange={mockOnChange} />);
+      expect(mockOnChange).toHaveBeenCalledTimes(1);
+      expect(mockOnChange).toHaveBeenCalledWith({ type: 'priorities' }, 'priorities()');
+    });
+
+    it('lets the user type a space inside the search', () => {
+      const Parent = () => {
+        const [query, setQuery] = React.useState<CatalystVariableQuery>({ type: 'sites' });
+        return <VariableQueryEditor query={query} onChange={setQuery} />;
+      };
+      render(<Parent />);
+      const input = screen.getByPlaceholderText(/e.g. branch-a/);
+      fireEvent.change(input, { target: { value: 'San ' } });
+      expect(input).toHaveValue('San ');
+      fireEvent.change(input, { target: { value: 'San J' } });
+      expect(screen.getByDisplayValue('sites(search:"San J")')).toBeInTheDocument();
     });
   });
 });

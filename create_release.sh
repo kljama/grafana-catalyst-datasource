@@ -1,53 +1,36 @@
 #!/usr/bin/env bash
+# Local test package. Published releases are built only by .github/workflows/release.yml.
 set -euo pipefail
 
 PLUGIN_ID="grafana-catalyst-datasource"
 
-# Prefer git tag (vX.Y.Z) if present, else use package.json version
-if git describe --tags --abbrev=0 >/dev/null 2>&1; then
-  TAG=$(git describe --tags --abbrev=0)
+# One version for the zip and plugin.json: the tag of this exact commit, else a dev version.
+# "git describe --abbrev=0" named untagged code after the last release.
+if [ -z "$(git status --porcelain)" ] && TAG=$(git describe --tags --exact-match --match 'v*' 2>/dev/null); then
   PLUGIN_VERSION="${TAG#v}"
 else
-  PLUGIN_VERSION=$(npm pkg get version | tr -d '"')
+  PLUGIN_VERSION="0.0.0-dev.g$(git rev-parse --short HEAD)"
 fi
-
 ZIPNAME="${PLUGIN_ID}-${PLUGIN_VERSION}.zip"
-TODAY=$(date +%Y-%m-%d)
+STAGE=$(mktemp -d)
+cp package.json package-lock.json "$STAGE/"
+restore() {
+  cp "$STAGE/package.json" "$STAGE/package-lock.json" .
+  rm -rf "$STAGE"
+}
+trap restore EXIT
 
 echo "==> Building ${PLUGIN_ID} v${PLUGIN_VERSION}"
-
-# Clean
-rm -rf dist release "${ZIPNAME}"
-mkdir -p dist
-
-# Frontend
+rm -rf dist "${ZIPNAME}"
+npm version --no-git-tag-version --allow-same-version "${PLUGIN_VERSION}" >/dev/null
 npm run build
+go run github.com/magefile/mage -v BuildAll
 
-# Ensure plugin.json in dist and patch placeholders if present
-if [ ! -f dist/plugin.json ]; then
-  cp src/plugin.json dist/
-fi
-if grep -q '%VERSION%' dist/plugin.json || grep -q '%TODAY%' dist/plugin.json; then
-  sed -i.bak "s/%VERSION%/${PLUGIN_VERSION}/g; s/%TODAY%/${TODAY}/g" dist/plugin.json || true
-  rm -f dist/plugin.json.bak
-fi
-
-# Backend (ONLY linux/amd64; legacy path expected by Grafana runtime)
-PKG_PATH="./cmd/grafana-catalyst-datasource"
-echo "-> linux/amd64 (runtime)"
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags="-s -w" -o "dist/${PLUGIN_ID}_linux_amd64" "${PKG_PATH}"
-chmod +x "dist/${PLUGIN_ID}_linux_amd64"
-
-# Optional: shrink frontend by stripping sourcemaps if present
-find dist -type f -name "*.map" -delete || true
-
-# Stage and zip
-mkdir -p "release/${PLUGIN_ID}"
-cp -R dist/* "release/${PLUGIN_ID}/"
-cp dist/plugin.json "release/${PLUGIN_ID}/plugin.json"
-cp -R src/img "release/${PLUGIN_ID}/"
-
-( cd release && zip -r -X "../${ZIPNAME}" "${PLUGIN_ID}" )
-
-echo "==> Created release package: ${ZIPNAME}"
+mkdir "$STAGE/zip"
+cp -R dist "$STAGE/zip/${PLUGIN_ID}"
+# Fixed modes, as in release.yml: the umask of the build must not end up in the zip.
+find "$STAGE/zip/${PLUGIN_ID}" -type d -exec chmod 755 {} +
+find "$STAGE/zip/${PLUGIN_ID}" -type f -exec chmod 644 {} +
+chmod 755 "$STAGE/zip/${PLUGIN_ID}/${PLUGIN_ID}_"*
+(cd "$STAGE/zip" && zip -q -r -X "$OLDPWD/${ZIPNAME}" "${PLUGIN_ID}")
+sha256sum "${ZIPNAME}"

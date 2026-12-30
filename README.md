@@ -91,17 +91,16 @@ Minimal commands (trigger CI by pushing a tag):
 export V=1.0.5
 git tag -a v$V -m "Release v$V"
 git push origin v$V
-
-# optional: push pending commits to main
-git push origin main
 ```
+
+The tagged commit must already be on `main`, otherwise the workflow stops.
 
 What happens next (handled by `.github/workflows/release.yml`):
 - The workflow reads the tag (`v1.0.5 → 1.0.5`) and injects it at build time.
-- Runs `npm ci` and `npm run build` to produce `dist/` (including transformed `dist/plugin.json`).
+- Runs `npm ci --ignore-scripts`, all tests, `govulncheck` and `npm run build` to produce `dist/` (including transformed `dist/plugin.json`).
 - Builds the backend with `go run github.com/magefile/mage -v BuildAll` (currently **linux/amd64** only).
-- Zips the plugin (`<plugin-id>-<version>.zip`) and **auto‑creates a GitHub Release** for the tag, attaching the ZIP (and `.sha1`).
-  - To create a draft instead of publishing immediately, set `draft: true` in the workflow’s “Create GitHub Release” step.
+- Zips the plugin (`<plugin-id>-<version>.zip`, files with mode 644 and the backend with 755, whatever the umask) and **auto-creates a GitHub Release** for the tag with the ZIP, `.sha256` and `.sha1`. A tag with a suffix, such as `v1.4.0-rc.1`, becomes a prerelease.
+- Signs a build provenance attestation. Check a download with `gh attestation verify <zip> --repo kljama/grafana-catalyst-datasource`.
 
 > Note: Local scripts are **not used** in the CI path.
 
@@ -111,7 +110,7 @@ What happens next (handled by `.github/workflows/release.yml`):
 
 Use this to build a ZIP locally for testing.
 
-1) **(Recommended)** Tag first so the local packager uses the correct version:
+1) **(Optional)** Tag the commit. Without a tag on a clean checkout the version is `0.0.0-dev.g<commit>`:
 ```bash
 export V=1.0.5
 git tag -a v$V -m "Release v$V"

@@ -20,7 +20,7 @@ func TestNormalizePriority(t *testing.T) {
 		{"", "p4", "P4", true},
 		{"", "", "", false},
 		{"weird", "nope", "", false},
-		{"P1", "P2", "P1", true}, // Primary field (priority) wins
+		{"P1", "P2", "P1", true},   // Primary field (priority) wins
 		{"  p1  ", "", "P1", true}, // Test trimming
 	}
 	for _, tt := range tests {
@@ -45,7 +45,7 @@ func TestNormalizeIssueStatus(t *testing.T) {
 		{"", "", "", false},
 		{"bad", "also_bad", "", false},
 		{"ACTIVE", "RESOLVED", "active", true}, // Primary field (issueStatus) wins
-		{"  resolved  ", "", "resolved", true},  // Test trimming
+		{"  resolved  ", "", "resolved", true}, // Test trimming
 	}
 	for _, tt := range tests {
 		got, ok := normalizeIssueStatus(tt.issueStatus, tt.status)
@@ -72,7 +72,9 @@ func TestBuildAssuranceParamsFromQuery(t *testing.T) {
 		"macAddress":      []string{"00:11:22:33:44:55"},
 		"priority":        []string{"P2"},
 		"status":          []string{"resolved"},
-		"limit":           []string{"100"},
+		"sortBy":          []string{"mostRecentOccurredTime"},
+		"order":           []string{"desc"},
+		"limit":           []string{"25"}, // clamped to the API maximum
 		"offset":          []string{"1"},
 		"startTime":       []string{"1700000000000"},
 		"endTime":         []string{"1700003600000"},
@@ -95,8 +97,8 @@ func TestBuildAssuranceParams_SkipEmpties(t *testing.T) {
 	if params.Get("priority") != "P3" {
 		t.Fatalf("priority = %q, want P3", params.Get("priority"))
 	}
-	if params.Get("limit") != "100" { // default page size
-		t.Fatalf("limit = %q, want 100", params.Get("limit"))
+	if params.Get("limit") != "25" { // default page size = API maximum
+		t.Fatalf("limit = %q, want 25", params.Get("limit"))
 	}
 	if params.Get("offset") != "1" {
 		t.Fatalf("offset = %q, want 1", params.Get("offset"))
@@ -149,4 +151,3 @@ func TestBuildSiteHealthParamsFromQuery(t *testing.T) {
 		t.Errorf("expected limit 10, got %s", p3.Get("limit"))
 	}
 }
-

@@ -570,7 +570,7 @@ describe('QueryEditor', () => {
       render(<QueryEditor {...defaultProps} />);
       
       // AsyncSelect should load options when opened
-      expect(mockDatasource.getResource).toHaveBeenCalledWith('sites');
+      expect(mockDatasource.getResource).toHaveBeenCalledWith('sites', undefined, { showErrorAlert: false });
     });
 
     it('should handle errors when loading sites', async () => {
@@ -592,6 +592,25 @@ describe('QueryEditor', () => {
         );
       });
       
+      consoleErrorSpy.mockRestore();
+    });
+
+    it('should show the load error in the site picker', async () => {
+      jest.useRealTimers();
+      const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      // jsdom lacks IntersectionObserver, which the Grafana select menu uses.
+      (global as any).IntersectionObserver ??= class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+      // Grafana rejects resource calls with the parsed JSON body in `data`.
+      mockDatasource.getResource.mockRejectedValue({ data: { message: 'site endpoint returned 502 Bad Gateway' } });
+
+      render(<QueryEditor {...defaultProps} />);
+      fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'H' } });
+
+      expect(await screen.findByText(/Could not load sites: site endpoint returned 502 Bad Gateway/)).toBeInTheDocument();
       consoleErrorSpy.mockRestore();
     });
   });
@@ -654,8 +673,131 @@ describe('QueryEditor', () => {
       });
       
       const lastCall = mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
-      // parseInt('abc') returns NaN
-      expect(lastCall.limit).toBeNaN();
+      // Left out, so the default limit applies
+      expect(lastCall.limit).toBeUndefined();
+    });
+  });
+
+  describe('Saving and running', () => {
+    // Like a Grafana panel: keeps the saved query and counts the runs.
+    let saved: CatalystQuery;
+    let setQuery: (q: CatalystQuery) => void;
+    const Panel = ({ query }: { query: Partial<CatalystQuery> }) => {
+      const [current, setCurrent] = React.useState({ refId: 'A', ...query } as CatalystQuery);
+      saved = current;
+      setQuery = setCurrent;
+      return (
+        <QueryEditor
+          {...defaultProps}
+          query={current}
+          onChange={(q) => {
+            mockOnChange(q);
+            setCurrent(q);
+          }}
+        />
+      );
+    };
+    const wait = (ms: number) => act(async () => void jest.advanceTimersByTime(ms));
+    const type = (placeholder: string, value: string) =>
+      fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
+
+    it.each([
+      ['a new panel', { ...DEFAULT_QUERY, queryType: 'alerts' as const }],
+      ['a v1.0.x panel', { queryType: 'alerts' as const, deviceId: '10.10.20.5', siteId: 'uuid-1' as any }],
+      ['a site health panel', { queryType: 'siteHealth' as const }],
+    ])('neither saves nor runs when %s is opened', async (_name, query) => {
+      render(<Panel query={query} />);
+      fireEvent.blur(screen.getAllByRole('combobox')[0]);
+      await wait(2000);
+      expect(mockOnChange).not.toHaveBeenCalled();
+      expect(mockOnRunQuery).not.toHaveBeenCalled();
+    });
+
+    it('saves first and runs once after a series of edits', async () => {
+      mockOnRunQuery.mockImplementation(() => expect(mockOnChange).toHaveBeenCalledTimes(1));
+      render(<Panel query={{ queryType: 'alerts' }} />);
+      type('Enter MAC address', 'a');
+      await wait(300);
+      type('Enter MAC address', 'aa');
+      await wait(300);
+      expect(mockOnRunQuery).not.toHaveBeenCalled();
+      await wait(100);
+      expect(saved.macAddress).toBe('aa');
+      expect(mockOnRunQuery).toHaveBeenCalledTimes(1);
+      await wait(2000);
+      expect(mockOnRunQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves and runs at once when the focus leaves the field', async () => {
+      render(<Panel query={{ queryType: 'alerts' }} />);
+      type('Enter MAC address', 'aa');
+      fireEvent.blur(screen.getByPlaceholderText('Enter MAC address'));
+      expect(saved.macAddress).toBe('aa');
+      await wait(2000);
+      expect(mockOnRunQuery).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not save after the editor is closed', async () => {
+      const { unmount } = render(<Panel query={{ queryType: 'alerts' }} />);
+      type('Enter MAC address', 'aa');
+      unmount();
+      await wait(2000);
+      expect(mockOnChange).not.toHaveBeenCalled();
+    });
+
+    it('follows a change from outside and keeps it with the next edit', async () => {
+      render(<Panel query={{ queryType: 'alerts', macAddress: 'aa' }} />);
+      act(() => setQuery({ refId: 'A', queryType: 'alerts', macAddress: 'bb', issueName: 'x' }));
+      expect(screen.getByDisplayValue('bb')).toBeInTheDocument();
+      type('Enter device UUID', 'dev');
+      await wait(400);
+      expect(saved).toMatchObject({ macAddress: 'bb', issueName: 'x', networkDeviceId: 'dev' });
+    });
+
+    it('leaves an emptied limit empty instead of jumping back to 100', async () => {
+      render(<Panel query={{ queryType: 'alerts', limit: 25 }} />);
+      type('100', '');
+      await wait(400);
+      expect(screen.getByPlaceholderText('100')).toHaveValue(null);
+      type('100', '50');
+      await wait(400);
+      expect(saved.limit).toBe(50);
+    });
+
+    it('shows a saved Site Type after reopening', () => {
+      render(<Panel query={{ queryType: 'siteHealth', siteType: 'BUILDING' }} />);
+      expect(screen.getByDisplayValue('BUILDING')).toBeInTheDocument();
+    });
+  });
+
+  describe('Query Type display', () => {
+    it.each([['alerts'], ['assuranceIssues'], [undefined]])('shows Assurance Issues for %s', (queryType) => {
+      render(<QueryEditor {...defaultProps} query={{ refId: 'A', queryType } as CatalystQuery} />);
+      expect(screen.getByText('Assurance Issues')).toBeInTheDocument();
+    });
+  });
+
+  describe('Legacy device filter', () => {
+    const last = () => mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
+
+    it('shows a v1.0.x device IP and removes it', async () => {
+      render(<QueryEditor {...defaultProps} query={{ refId: 'A', queryType: 'alerts', deviceId: '10.10.20.5' }} />);
+      const input = screen.getByPlaceholderText('Enter device IP address');
+      expect(input).toHaveValue('10.10.20.5');
+      fireEvent.change(input, { target: { value: '' } });
+      await act(async () => void jest.advanceTimersByTime(400));
+      expect(last().networkDeviceIpAddress).toBe('');
+      expect(last()).not.toHaveProperty('deviceId');
+      expect(JSON.stringify(last())).not.toContain('10.10.20.5');
+    });
+
+    it('shows a v1.0.x device name and removes it', () => {
+      render(<QueryEditor {...defaultProps} query={{ refId: 'A', queryType: 'alerts', deviceId: 'sw-wien-01' }} />);
+      expect(screen.getByDisplayValue('sw-wien-01')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+      expect(JSON.stringify(last())).not.toContain('sw-wien-01');
+      expect(mockOnRunQuery).toHaveBeenCalledTimes(1);
+      expect(screen.queryByDisplayValue('sw-wien-01')).not.toBeInTheDocument();
     });
   });
 });

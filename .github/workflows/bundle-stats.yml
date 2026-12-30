@@ -9,19 +9,19 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write
-  pull-requests: write
-  actions: read
+permissions: {}
 
 jobs:
   compare:
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read # checkout
+      pull-requests: write # post the size report on the PR
+      actions: read # read the stats artifact of main
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: grafana/plugin-actions/bundle-size@main # zizmor: ignore[unpinned-uses] provided by grafana
+      - uses: grafana/plugin-actions/bundle-size@2ff93fa50b3e5089f39aa406b1281b1009d14c0f # bundle-size/v1.1.3

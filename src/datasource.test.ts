@@ -96,6 +96,7 @@ describe('DataSource', () => {
         queryType: 'alerts',
         siteId: ['$site'],
         networkDeviceId: '$device',
+        networkDeviceIpAddress: '$ip',
         macAddress: '$mac',
       };
 
@@ -105,6 +106,19 @@ describe('DataSource', () => {
   expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$device', {});
   expect(result.siteId).toEqual(['site-123']);
   expect(result.networkDeviceId).toBe('device-456');
+  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$ip', {});
+    });
+
+    // An empty text box or a query variable without options: all sites, not an error.
+    it('removes the filter of a variable with an empty value', () => {
+      mockTemplateSrv.replace = jest.fn((value) => (value === '$empty' ? '' : value));
+      const result = datasource.applyTemplateVariables(
+        { refId: 'A', queryType: 'alerts', siteId: ['$empty'], siteName: ['$empty', '$missing'], macAddress: '$empty' },
+        {}
+      );
+      expect(result.siteId).toEqual([]);
+      expect(result.siteName).toEqual(['$missing']);
+      expect(result.macAddress).toBe('');
     });
 
     it('should handle undefined values', () => {
@@ -146,6 +160,28 @@ describe('DataSource', () => {
       const result = await datasource.metricFindQuery(undefined);
       expect(result).toHaveLength(4);
       expect(result[0].value).toBe('P1');
+    });
+
+    it.each([
+      ['priorities()', ['P1', 'P2', 'P3', 'P4']],
+      ['priorities', ['P1', 'P2', 'P3', 'P4']],
+      ['', ['P1', 'P2', 'P3', 'P4']],
+      ['issueStatuses()', ['ACTIVE', 'IGNORED', 'RESOLVED']],
+      ['sites()', ['building-a', 'warehouse']],
+      ['sites(search:"building")', ['building-a']],
+      ['nonsense()', []],
+      ['[object Object]', []],
+    ])('should accept the text form %j', async (text, expected) => {
+      datasource.getResource = jest.fn().mockResolvedValue([{ siteId: 'building-a' }, { siteId: 'warehouse' }]);
+      const result = await datasource.metricFindQuery(text);
+      expect(result.map((r) => r.value)).toEqual(expected);
+    });
+
+    it('should replace variables in the search text', async () => {
+      mockTemplateSrv.replace = jest.fn((value) => (value === '$area' ? 'building' : value));
+      datasource.getResource = jest.fn().mockResolvedValue([{ siteId: 'building-a' }, { siteId: 'warehouse' }]);
+      const result = await datasource.metricFindQuery({ type: 'sites', search: '$area' });
+      expect(result.map((r) => r.value)).toEqual(['building-a']);
     });
 
     it('should handle unknown query type', async () => {
@@ -259,6 +295,23 @@ describe('DataSource', () => {
       // Should return data from first page even though second page failed
       expect(result).toHaveLength(1);
       expect(result[0].value).toBe('site-1');
+    });
+
+    it('should page within the API limits (limit <= 25, offset from 1)', async () => {
+      const fullPage = Array.from({ length: 25 }, (_, i) => ({ siteId: `site-${i}` }));
+      (datasource.getResource as jest.Mock)
+        .mockResolvedValueOnce({ response: fullPage })
+        .mockResolvedValueOnce({ response: [{ siteId: 'site-last' }] });
+
+      const result = await datasource.metricFindQuery({ type: 'sites' });
+
+      const calls = (datasource.getResource as jest.Mock).mock.calls.map(([path]) => new URLSearchParams(path.split('?')[1]));
+      expect(calls).toHaveLength(2);
+      expect(calls.map((p) => [p.get('limit'), p.get('offset')])).toEqual([
+        ['25', '1'],
+        ['25', '26'],
+      ]);
+      expect(result).toHaveLength(26);
     });
 
     it('should throw error if first page fails', async () => {

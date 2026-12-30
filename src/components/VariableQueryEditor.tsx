@@ -1,14 +1,15 @@
 // VariableQueryEditor: UI for configuring template variable queries in Grafana.
 // Lets users select query type (priorities, statuses, sites, devices, MACs) and optional search.
 // Generates query definition for display and backend use.
-import React, { useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Field, Input, Select } from '@grafana/ui';
 import type { SelectableValue } from '@grafana/data';
 import type { CatalystVariableQuery } from '../types';
+import { buildVariableQuery, definitionFor, parseVariableQuery } from '../variableQuery';
 
-// Props: query object and change handler from Grafana
+// Props: saved query (object, or text such as "priorities()") and change handler from Grafana
 type VarQEProps = {
-  query: CatalystVariableQuery | undefined;
+  query: CatalystVariableQuery | string | undefined;
   onChange: (query: CatalystVariableQuery, definition?: string) => void;
 };
 
@@ -24,65 +25,30 @@ const TYPE_OPTIONS: Array<SelectableValue<QType>> = [
   { label: 'MACs', value: 'macs' },
 ];
 
-// Helper: Build CatalystVariableQuery object from type and search
-function varQueryFrom(type: QType, search?: string): CatalystVariableQuery {
-  switch (type) {
-    case 'priorities':
-      return { type: 'priorities' };
-    case 'issueStatuses':
-      return { type: 'issueStatuses' };
-    case 'sites':
-      return { type: 'sites', search: (search ?? '').trim() || undefined };
-    case 'devices':
-      return { type: 'devices', search: (search ?? '').trim() || undefined };
-    case 'macs':
-      return { type: 'macs', search: (search ?? '').trim() || undefined };
-    default:
-      return { type: 'priorities' };
-  }
-}
-
-// Helper: Generate query definition string for display and backend
-function definitionFor(q: CatalystVariableQuery): string {
-  switch (q.type) {
-    case 'priorities':
-      return 'priorities()';
-    case 'issueStatuses':
-      return 'issueStatuses()';
-    case 'sites':
-      return q.search ? `sites(search:"${q.search}")` : 'sites()';
-    case 'devices':
-      return q.search ? `devices(search:"${q.search}")` : 'devices()';
-    case 'macs':
-      return q.search ? `macs(search:"${q.search}")` : 'macs()';
-    default:
-      return '';
-  }
-}
-
 // VariableQueryEditor main component
 const VariableQueryEditor: React.FC<VarQEProps> = ({ query, onChange }) => {
-  // Extract type and search from query object
-  const type: QType = query?.type ?? 'priorities';
-  const search = query && 'search' in query ? (query.search ?? '') : '';
+  const parsed = parseVariableQuery(query);
+  const type: QType = parsed?.type ?? 'priorities';
+  const search = parsed && 'search' in parsed ? (parsed.search ?? '') : '';
+  const definition = definitionFor(buildVariableQuery(type, search));
 
-  // Memoized query definition string
-  const definition = useMemo(() => {
-    const q = varQueryFrom(type, search);
-    return definitionFor(q);
-  }, [type, search]);
+  // The saved search is trimmed. Keep the typed text, or a space could never be entered.
+  const [typed, setTyped] = useState(search);
+  const searchText = typed.trim() === search ? typed : search;
 
-  // Handler: Update query type
-  const updateType = (t?: QType) => {
-    const q = varQueryFrom(t ?? 'priorities', search);
+  const update = (t: QType, s: string) => {
+    const q = buildVariableQuery(t, s);
     onChange(q, definitionFor(q));
   };
 
-  // Handler: Update search string
-  const updateSearch = (s: string) => {
-    const q = varQueryFrom(type, s);
-    onChange(q, definitionFor(q));
-  };
+  // Grafana does not run a variable with an empty query. Save the type that a new
+  // variable shows, so its values appear without picking the same type again.
+  useEffect(() => {
+    if (!query) {
+      update(type, search);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for a new variable
+  }, []);
 
   // Render: Variable query configuration form
   return (
@@ -92,7 +58,7 @@ const VariableQueryEditor: React.FC<VarQEProps> = ({ query, onChange }) => {
         <Select
           options={TYPE_OPTIONS}
           value={TYPE_OPTIONS.find((o) => o.value === type) ?? TYPE_OPTIONS[0]}
-          onChange={(v) => updateType(v?.value as QType)}
+          onChange={(v) => update(v?.value ?? 'priorities', search)}
         />
       </Field>
 
@@ -100,8 +66,11 @@ const VariableQueryEditor: React.FC<VarQEProps> = ({ query, onChange }) => {
       {type !== 'priorities' && type !== 'issueStatuses' && (
         <Field label="Search (optional)">
           <Input
-            value={search}
-            onChange={(e) => updateSearch(e.currentTarget.value)}
+            value={searchText}
+            onChange={(e) => {
+              setTyped(e.currentTarget.value);
+              update(type, e.currentTarget.value);
+            }}
             placeholder="e.g. branch-a, 00:11:22  (optional; supports variables)"
           />
         </Field>

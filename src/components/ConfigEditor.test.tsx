@@ -4,43 +4,14 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { ConfigEditor } from './ConfigEditor';
 import type { DataSourcePluginOptionsEditorProps } from '@grafana/data';
-import type { CatalystJsonData } from '../types';
-
-// Mock validation module
-jest.mock('../validation', () => ({
-  validateConfig: jest.fn((config) => {
-    const errors: string[] = [];
-    if (!config.baseUrl || config.baseUrl.trim() === '') {
-      errors.push('Base URL is required');
-    } else {
-      try {
-        const url = new URL(config.baseUrl);
-        if (!url.protocol.startsWith('http')) {
-          errors.push('Base URL must use HTTP or HTTPS protocol');
-        }
-      } catch {
-        errors.push('Base URL is not a valid URL');
-      }
-    }
-    return {
-      valid: errors.length === 0,
-      errors,
-    };
-  }),
-}));
+import type { CatalystJsonData, CatalystSecureJsonData } from '../types';
 
 // Mock HelpTooltip component
 jest.mock('./HelpTooltip', () => ({
   HelpTooltip: () => null,
 }));
 
-type SecureShape = {
-  username?: string;
-  password?: string;
-  apiToken?: string;
-};
-
-type Props = DataSourcePluginOptionsEditorProps<CatalystJsonData, SecureShape>;
+type Props = DataSourcePluginOptionsEditorProps<CatalystJsonData, CatalystSecureJsonData>;
 
 describe('ConfigEditor', () => {
   let mockOnOptionsChange: jest.Mock;
@@ -660,6 +631,102 @@ describe('ConfigEditor', () => {
 
       // Both calls should have been made
       expect(mockOnOptionsChange).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('Secure connection settings', () => {
+    // Like Grafana's settings page: keeps the options that the editor reports.
+    let saved: Props['options'];
+    const Page = ({ options }: { options: Partial<Props['options']> }) => {
+      const [current, setCurrent] = React.useState({ ...defaultProps.options, ...options });
+      saved = current;
+      return <ConfigEditor options={current} onOptionsChange={setCurrent} />;
+    };
+    const field = (label: string) =>
+      screen.getByText(label).closest('.css-1rplq84')!.querySelector('input') as HTMLInputElement;
+    const typeUrl = (value: string) =>
+      fireEvent.change(screen.getByPlaceholderText('https://catalyst.example.com'), { target: { value } });
+
+    it('asks for the http opt-in and warns once it is on', () => {
+      render(<Page options={{ jsonData: {} }} />);
+      typeUrl('http://cc.example');
+      expect(screen.getByText(/uses unencrypted http/)).toBeInTheDocument();
+      expect(screen.queryByText('Connection is not encrypted')).not.toBeInTheDocument();
+
+      fireEvent.click(field('Allow unencrypted HTTP'));
+      expect(saved.jsonData).toEqual({ baseUrl: 'http://cc.example', allowInsecureHttp: true });
+      expect(screen.queryByText('Configuration Error')).not.toBeInTheDocument();
+      expect(screen.getByText('Connection is not encrypted')).toBeInTheDocument();
+    });
+
+    it('shows the problem of a saved http datasource when the page opens', () => {
+      render(<Page options={{ jsonData: { baseUrl: 'http://cc.example' } }} />);
+      expect(screen.getByText(/uses unencrypted http/)).toBeInTheDocument();
+    });
+
+    it('never puts a URL with credentials into jsonData', () => {
+      render(<Page options={{ jsonData: { baseUrl: 'https://cc.example' } }} />);
+      typeUrl('https://admin:hunter2@cc.example');
+      expect(JSON.stringify(saved.jsonData)).not.toContain('hunter2');
+      const error = screen.getByText(/must not contain a user name or password/);
+      expect(error.textContent).not.toContain('hunter2');
+      // The text stays, so the user can correct it; another setting does not hide the error.
+      expect(screen.getByDisplayValue('https://admin:hunter2@cc.example')).toBeInTheDocument();
+      fireEvent.click(field('Skip TLS verification'));
+      expect(screen.getByText(/must not contain a user name or password/)).toBeInTheDocument();
+      expect(JSON.stringify(saved)).not.toContain('hunter2');
+
+      typeUrl('https://cc.example');
+      expect(saved.jsonData.baseUrl).toBe('https://cc.example');
+      expect(screen.queryByText('Configuration Error')).not.toBeInTheDocument();
+    });
+
+    it('warns when TLS verification is off', () => {
+      render(<Page options={{ jsonData: { baseUrl: 'https://cc.example' } }} />);
+      expect(screen.queryByText('TLS certificate is not verified')).not.toBeInTheDocument();
+      fireEvent.click(field('Skip TLS verification'));
+      expect(screen.getByText('TLS certificate is not verified')).toBeInTheDocument();
+    });
+
+    it('saves CA certificate and server name in the standard Grafana fields', () => {
+      render(<Page options={{ jsonData: { baseUrl: 'https://cc.example' } }} />);
+      expect(screen.queryByText('CA certificate')).not.toBeInTheDocument();
+      expect(screen.queryByText('TLS server name')).not.toBeInTheDocument();
+      fireEvent.click(field('Verify with CA certificate'));
+
+      // Both help texts say that the factory certificate needs both fields; no prefill.
+      expect(screen.getByText(/also needs the TLS server name/)).toBeInTheDocument();
+      expect(screen.getByText(/dragonfly-kong-frontend.*needs both this name and the CA certificate/)).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('catalyst.internal')).toHaveValue('');
+
+      const ca = screen.getByPlaceholderText('-----BEGIN CERTIFICATE-----');
+      fireEvent.change(ca, { target: { value: 'not a certificate' } });
+      expect(screen.getByText(/Must begin with/)).toBeInTheDocument();
+      const pem = '-----BEGIN CERTIFICATE-----\nTUlJ\n-----END CERTIFICATE-----';
+      fireEvent.change(ca, { target: { value: pem } });
+      expect(screen.queryByText(/Must begin with/)).not.toBeInTheDocument();
+      fireEvent.change(screen.getByPlaceholderText('catalyst.internal'), { target: { value: 'cc.internal' } });
+
+      expect(saved.jsonData).toEqual({
+        baseUrl: 'https://cc.example',
+        tlsAuthWithCACert: true,
+        serverName: 'cc.internal',
+      });
+      expect(saved.secureJsonData).toEqual({ tlsCACert: pem });
+    });
+
+    it('resets a configured CA certificate', () => {
+      render(
+        <Page
+          options={{
+            jsonData: { baseUrl: 'https://cc.example', tlsAuthWithCACert: true },
+            secureJsonFields: { tlsCACert: true },
+          }}
+        />
+      );
+      fireEvent.click(screen.getByText('Reset'));
+      expect(saved.secureJsonFields.tlsCACert).toBe(false);
+      expect(saved.secureJsonData?.tlsCACert).toBe('');
     });
   });
 });

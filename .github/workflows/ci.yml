@@ -2,26 +2,39 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  # "build" and "backend" are the required status checks of the main ruleset: keep the names.
   build:
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read # checkout
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Use Node.js 22.x
-        uses: actions/setup-node@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '22'
-          cache: 'npm'
+          persist-credentials: false
+
+      - name: Use Node.js (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify registry signatures
+        run: npm audit signatures
 
       - name: Typecheck
         run: npm run typecheck
@@ -29,12 +42,42 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Build
-        run: npm run build
-
       - name: Test (unit)
         run: npm run test:ci
 
-      - name: E2E (optional)
-        if: ${{ false }} # set to true or remove condition to enable
-        run: npm run e2e
+      - name: Build
+        run: npm run build
+
+      - name: No npm package is bundled into module.js
+        run: |
+          node -e '
+            // Not require(): Node reads a .map file as JavaScript.
+            const { sources } = JSON.parse(require("fs").readFileSync("dist/module.js.map", "utf8"));
+            // grafana-public-path.js is a virtual module of the webpack config, not a package.
+            const bad = sources.filter((s) => s.includes("/node_modules/") && !s.endsWith("/./node_modules/grafana-public-path.js"));
+            if (bad.length) { console.error("Bundled packages, check npm audit for them:", bad); process.exit(1); }
+          '
+
+  backend:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (toolchain from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Verify modules
+        run: go mod verify
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (race detector)
+        run: go test -race ./...

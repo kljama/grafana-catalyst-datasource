@@ -1,0 +1,105 @@
+package backend
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Limits of ADR-0007. A Viewer can send any query, and one plugin process serves
+// all organizations, so nothing may grow with user input or upstream answers.
+const (
+	defaultIssueLimit = 100
+	maxIssueLimit     = 1000
+	maxSitesPerQuery  = 50
+	maxMetrics        = 200 // selected metrics or discovered columns of a site health query
+	maxFieldLength    = 512 // bytes of one filter value
+
+	// Sizes. ADR-0007 compares them with real answers: a page needs less than 0.5 MiB,
+	// and the largest appliance supports 10,000 sites.
+	maxBodyBytes     = 2 << 20   // one answer, after decompression
+	maxItemBytes     = 256 << 10 // one element of a list
+	maxRowBytes      = 48 << 20  // all issues or site health rows of one query in memory, estimated
+	maxSiteListBytes = 24 << 20  // the site list in memory, estimated
+	siteMemory       = 512       // memory of one site besides its texts
+	maxFrameBytes    = 24 << 20  // the result of one query as JSON, estimated
+	cellBytes        = 12        // one empty cell of it; also covers its memory
+
+	maxErrorBytes         = 64 << 10 // error body that is searched for an errorCode
+	maxListPages          = 200      // site list and site health
+	maxConcurrentRequests = 5        // per data source
+
+	requestTimeout   = 30 * time.Second // one HTTP request
+	queryTimeout     = 2 * time.Minute  // one query with all its pages
+	siteListTimeout  = 2 * time.Minute  // one refresh of the site list
+	failureCacheTime = 30 * time.Second // failed login, rejected token, failed site list
+	maxRetryAfter    = 10 * time.Second // longest wait after a 429
+
+	healthLoginInterval = 10 * time.Second // time between two logins of the health check
+
+	maxLogExcerpt = 200 // characters of an upstream body in the DEBUG log
+
+	// The issues API rejects a longer range (errorCode 2007).
+	maxIssueRange = 180 * 24 * time.Hour
+)
+
+// validate checks and bounds the filters of a query. It removes blank and
+// repeated list entries.
+func (q *QueryModel) validate() error {
+	q.SiteID = uniqueStrings(q.SiteID)
+	q.SiteName = uniqueStrings(q.SiteName)
+	q.Metrics = uniqueStrings(q.Metrics)
+	for _, l := range []struct {
+		name string
+		n    int
+		max  int
+	}{
+		{"sites", len(q.SiteID), maxSitesPerQuery},
+		{"site names", len(q.SiteName), maxSitesPerQuery},
+		{"metrics", len(q.Metrics), maxMetrics},
+	} {
+		if l.n > l.max {
+			return fmt.Errorf("the query selects %d %s, the maximum is %d", l.n, l.name, l.max)
+		}
+	}
+	values := []string{
+		q.QueryType, q.NetworkDeviceID, q.NetworkDeviceIP, q.MACAddress, q.IssueName, q.SiteType,
+		q.ParentSiteName, q.ParentSiteID, q.IssueStatus, q.DeviceID, q.Severity,
+	}
+	values = slices.Concat(values, q.SiteID, q.SiteName, q.Metrics)
+	for _, v := range values {
+		if len(v) > maxFieldLength {
+			return errors.New("a filter value of the query is too long")
+		}
+	}
+	return nil
+}
+
+// issueLimit returns the row limit of an issues query, and the notice to show if
+// that limit cuts the result although the user did not ask for it.
+func (q *QueryModel) issueLimit() (limit int, notice string) {
+	switch {
+	case q.Limit == nil || *q.Limit <= 0:
+		return defaultIssueLimit, fmt.Sprintf("Showing the %d most recent issues, the default limit. There may be more: set a limit in the query.", defaultIssueLimit)
+	case *q.Limit > maxIssueLimit:
+		return maxIssueLimit, fmt.Sprintf("Showing the %d most recent issues, the maximum per query. There may be more: use filters or a shorter time range.", maxIssueLimit)
+	default:
+		return int(*q.Limit), ""
+	}
+}
+
+func uniqueStrings(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	var out []string
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if _, dup := seen[s]; s == "" || dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}

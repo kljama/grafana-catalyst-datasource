@@ -2,480 +2,249 @@ package backend
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// TestTokenManager_ManualTokenOverride verifies that a manually configured token
-// is always used when provided, bypassing all cache and authentication logic.
-func TestTokenManager_ManualTokenOverride(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
+// loginServer answers token requests with handler and counts them.
+func loginServer(t *testing.T, handler http.HandlerFunc) (*tokenSource, *atomic.Int64) {
+	t.Helper()
+	var n atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	s := &InstanceSettings{BaseURL: srv.URL, Username: "testuser", Password: "testpass"}
+	return newTokenSource(s, newUpstream(srv.Client())), &n
+}
 
-	settings := &InstanceSettings{
-		BaseURL:  "https://catalyst.example.com",
-		APIToken: "manual-token-123",
-		Username: "user",
-		Password: "pass",
-	}
-
-	// Mock HTTP client (should never be called)
-	client := &http.Client{}
-
-	token, err := tm.getToken(ctx, "instance-1", settings, client)
+func mustGet(t *testing.T, ts *tokenSource) string {
+	t.Helper()
+	tok, err := ts.Get(context.Background())
 	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
+		t.Fatalf("Get: %v", err)
 	}
-	if token != "manual-token-123" {
-		t.Fatalf("expected manual token, got: %q", token)
+	return tok
+}
+
+// expire makes the cached token and the cached failure outdated.
+func (ts *tokenSource) expire() {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.expiresAt, ts.failedUntil = time.Now().Add(-time.Second), time.Time{}
+}
+
+func TestTokenSource_ManualTokenOverride(t *testing.T) {
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	ts.settings.APIToken = "manual-token-123"
+	if tok := mustGet(t, ts); tok != "manual-token-123" {
+		t.Errorf("token = %q, want the manual one", tok)
+	}
+	if err := ts.Fresh(context.Background()); err != nil {
+		t.Errorf("Fresh: %v", err)
+	}
+	if logins.Load() != 0 {
+		t.Errorf("%d logins, want none with a manual token", logins.Load())
 	}
 }
 
-// TestTokenManager_SuccessfulFetch verifies that a new token is fetched correctly
-// from the API when no cached token exists.
-func TestTokenManager_SuccessfulFetch(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
+// Where the token and its lifetime can be in the answer.
+func TestTokenSource_Answers(t *testing.T) {
+	cases := []struct {
+		name   string
+		header map[string]string
+		body   string
+		token  string
+		ttl    time.Duration
+	}{
+		{"Catalyst Center: Token and message", nil, `{"Token":"t1","message":"x"}`, "t1", defaultTokenTTL},
+		{"header with lifetime", map[string]string{"X-Auth-Token": "t2", "X-Auth-Token-Expires-In": "3600"}, "", "t2", time.Hour},
+		{"header without lifetime", map[string]string{"X-Auth-Token": "t3"}, "", "t3", defaultTokenTTL},
+		{"body with expiresIn", nil, `{"Token":"t4","expiresIn":7200}`, "t4", 2 * time.Hour},
+		{"lower-case token, expires_in", nil, `{"token":"t5","expires_in":3600}`, "t5", time.Hour},
+		{"lifetime too short", map[string]string{"X-Auth-Token": "t6", "X-Auth-Token-Expires-In": "1"}, "", "t6", minTokenTTL},
+		{"lifetime overflows", nil, `{"Token":"t7","expiresIn":9223372036854775807}`, "t7", minTokenTTL},
+	}
+	for _, c := range cases {
+		ts, _ := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if u, p, ok := r.BasicAuth(); r.Method != http.MethodPost || !ok || u != "testuser" || p != "testpass" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			for k, v := range c.header {
+				w.Header().Set(k, v)
+			}
+			_, _ = w.Write([]byte(c.body))
+		})
+		if tok := mustGet(t, ts); tok != c.token {
+			t.Errorf("%s: token = %q, want %q", c.name, tok, c.token)
+		}
+		if ttl := time.Until(ts.expiresAt); ttl < c.ttl-3*time.Second || ttl > c.ttl+3*time.Second {
+			t.Errorf("%s: lifetime %v, want %v", c.name, ttl, c.ttl)
+		}
+	}
+}
 
-	// Mock server that returns a token in the header
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify Basic Auth
-		username, password, ok := r.BasicAuth()
-		if !ok || username != "testuser" || password != "testpass" {
+func TestTokenSource_CachingAndExpiry(t *testing.T) {
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"Token":"t"}`)) })
+	mustGet(t, ts)
+	mustGet(t, ts)
+	if logins.Load() != 1 {
+		t.Fatalf("%d logins for two calls, want 1", logins.Load())
+	}
+	ts.expire()
+	mustGet(t, ts)
+	if logins.Load() != 2 {
+		t.Errorf("%d logins after expiry, want 2", logins.Load())
+	}
+}
+
+// Ten panels on a cold cache make one login.
+func TestTokenSource_ConcurrentCallersShareOneLogin(t *testing.T) {
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"Token":"t"}`))
+	})
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			if tok, err := ts.Get(context.Background()); err != nil || tok != "t" {
+				t.Errorf("Get = %q, %v", tok, err)
+			}
+		})
+	}
+	wg.Wait()
+	if logins.Load() != 1 {
+		t.Errorf("%d logins for 10 concurrent calls, want 1", logins.Load())
+	}
+}
+
+// A caller that gives up neither waits for the login nor cancels it for others.
+func TestTokenSource_CallerDeadline(t *testing.T) {
+	release := make(chan struct{})
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		_, _ = w.Write([]byte(`{"Token":"t"}`))
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := ts.Get(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want the deadline", err)
+	}
+	close(release)
+	if tok := mustGet(t, ts); tok != "t" || logins.Load() != 1 {
+		t.Errorf("token %q after %d logins, want t after 1", tok, logins.Load())
+	}
+}
+
+func TestTokenSource_FailureIsCached(t *testing.T) {
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("Invalid credentials"))
+	})
+	for range 5 {
+		_, err := ts.Get(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "token API returned 401 Unauthorized") || strings.Contains(err.Error(), "Invalid") {
+			t.Fatalf("error = %v", err)
+		}
+		// The health check must not get around the cache: Viewers can run it.
+		if err := ts.Fresh(context.Background()); err == nil {
+			t.Fatal("Fresh succeeded")
+		}
+	}
+	if logins.Load() != 1 {
+		t.Errorf("%d logins with a wrong password, want 1", logins.Load())
+	}
+	ts.expire()
+	_, _ = ts.Get(context.Background())
+	if logins.Load() != 2 {
+		t.Errorf("%d logins after the failure expired, want 2", logins.Load())
+	}
+}
+
+func TestTokenSource_FreshIgnoresCachedToken(t *testing.T) {
+	ok := true
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !ok {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-
-		// Return token in header with expiry
-		w.Header().Set("X-Auth-Token", "test-token-abc")
-		w.Header().Set("X-Auth-Token-Expires-In", "3600") // 1 hour
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
+		_, _ = w.Write([]byte(`{"Token":"t"}`))
+	})
+	mustGet(t, ts)
+	ok = false
+	if err := ts.Fresh(context.Background()); err == nil || logins.Load() != 2 {
+		t.Errorf("Fresh = %v after %d logins, want an error from a second login", err, logins.Load())
 	}
-
-	token, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if token != "test-token-abc" {
-		t.Fatalf("expected token 'test-token-abc', got: %q", token)
-	}
-
-	// Verify token is cached
-	tm.mu.Lock()
-	entry, exists := tm.cache["instance-1"]
-	tm.mu.Unlock()
-
-	if !exists {
-		t.Fatal("expected token to be cached")
-	}
-	if entry.Token != "test-token-abc" {
-		t.Fatalf("expected cached token 'test-token-abc', got: %q", entry.Token)
+	// Running panels keep the token they have.
+	if tok := mustGet(t, ts); tok != "t" {
+		t.Errorf("cached token lost: %q", tok)
 	}
 }
 
-// TestTokenManager_Caching verifies that a second call returns the cached token
-// without making a new API request.
-func TestTokenManager_Caching(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	callCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		w.Header().Set("X-Auth-Token", "cached-token")
-		w.Header().Set("X-Auth-Token-Expires-In", "3600")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
+func TestTokenSource_RenewKeepsNewerToken(t *testing.T) {
+	var n atomic.Int64
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprintf(w, `{"Token":"t%d"}`, n.Add(1)) })
+	mustGet(t, ts)
+	if ok, err := ts.Renew(context.Background(), "old"); !ok || err != nil || logins.Load() != 1 {
+		t.Errorf("a late 401 for an old token: renewed %v, %v, %d logins", ok, err, logins.Load())
 	}
-
-	// First call - should hit the server
-	token1, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err != nil {
-		t.Fatalf("first call error: %v", err)
+	if tok, _ := ts.cached(); tok != "t1" {
+		t.Errorf("a late 401 for an old token replaced the new one by %q", tok)
 	}
-
-	if callCount != 1 {
-		t.Fatalf("expected 1 API call, got %d", callCount)
+	if ok, err := ts.Renew(context.Background(), "t1"); !ok || err != nil {
+		t.Errorf("Renew: %v, %v", ok, err)
 	}
-
-	// Second call - should use cache
-	token2, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err != nil {
-		t.Fatalf("second call error: %v", err)
-	}
-
-	if callCount != 1 {
-		t.Fatalf("expected still 1 API call (cached), got %d", callCount)
-	}
-
-	if token1 != token2 {
-		t.Fatalf("expected same token, got %q and %q", token1, token2)
-	}
-
-	if token1 != "cached-token" {
-		t.Fatalf("expected 'cached-token', got %q", token1)
+	if tok, _ := ts.cached(); tok != "t2" {
+		t.Errorf("token after Renew: %q, want t2", tok)
 	}
 }
 
-// TestTokenManager_TokenExpiry verifies that an expired token triggers a new fetch.
-func TestTokenManager_TokenExpiry(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	// Manually set an expired token in the cache
-	expiredTime := time.Now().Add(-10 * time.Minute).Unix()
-	tm.mu.Lock()
-	tm.cache["instance-1"] = tokenEntry{
-		Token:     "expired-token",
-		ExpiresAt: expiredTime,
-	}
-	tm.mu.Unlock()
-
-	callCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		w.Header().Set("X-Auth-Token", "fresh-token")
-		w.Header().Set("X-Auth-Token-Expires-In", "3600")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-
-	// This call should detect the expired token and fetch a new one
-	token, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err != nil {
-		t.Fatalf("call error: %v", err)
-	}
-
-	if callCount != 1 {
-		t.Fatalf("expected 1 API call (token expired), got %d", callCount)
-	}
-
-	if token != "fresh-token" {
-		t.Fatalf("expected 'fresh-token', got %q", token)
-	}
-}
-
-// TestTokenManager_ThreadSafety verifies that concurrent calls are handled safely.
-func TestTokenManager_ThreadSafety(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	var callCount int
-	var mu sync.Mutex
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		callCount++
-		mu.Unlock()
-		// Simulate some processing time
-		time.Sleep(10 * time.Millisecond)
-		w.Header().Set("X-Auth-Token", "concurrent-token")
-		w.Header().Set("X-Auth-Token-Expires-In", "3600")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-
-	// Make multiple concurrent calls
-	const numGoroutines = 10
-	var wg sync.WaitGroup
-	tokens := make([]string, numGoroutines)
-	errors := make([]error, numGoroutines)
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			token, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-			tokens[idx] = token
-			errors[idx] = err
-		}(i)
-	}
-
-	wg.Wait()
-
-	// Verify all calls succeeded
-	for i, err := range errors {
-		if err != nil {
-			t.Fatalf("goroutine %d got error: %v", i, err)
+// The other APIs may still accept the old token.
+func TestTokenSource_FailedRenewKeepsTheToken(t *testing.T) {
+	ok := true
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"Token":"t"}`))
+	})
+	mustGet(t, ts)
+	ok = false
+	for range 3 {
+		if renewed, err := ts.Renew(context.Background(), "t"); renewed || err == nil || !strings.Contains(err.Error(), "check the user name and password") {
+			t.Errorf("Renew: %v, %v", renewed, err)
 		}
 	}
+	if tok := mustGet(t, ts); tok != "t" || logins.Load() != 2 {
+		t.Errorf("token %q after %d logins, want t after 2", tok, logins.Load())
+	}
+}
 
-	// Verify all got the same token
-	firstToken := tokens[0]
-	for i, token := range tokens {
-		if token != firstToken {
-			t.Fatalf("goroutine %d got different token: %q vs %q", i, token, firstToken)
+func TestTokenSource_NoCredentials(t *testing.T) {
+	ts, logins := loginServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	ts.settings.Password = ""
+	_, err := ts.Get(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "no username/password provided") || logins.Load() != 0 {
+		t.Errorf("error = %v after %d logins", err, logins.Load())
+	}
+}
+
+func TestTokenSource_NoTokenInAnswer(t *testing.T) {
+	for _, body := range []string{`{"status":"ok"}`, `<html>login</html>`, ``, `{"Token":5}`} {
+		ts, _ := loginServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) })
+		if _, err := ts.Get(context.Background()); err == nil || !strings.Contains(err.Error(), "without a token") {
+			t.Errorf("body %q: error = %v", body, err)
 		}
-	}
-	
-	if firstToken != "concurrent-token" {
-		t.Fatalf("expected 'concurrent-token', got %q", firstToken)
-	}
-
-	// Verify that the cache lock is being used (i.e., no race conditions occurred)
-	// The actual number of API calls can vary due to timing, but all goroutines
-	// should have gotten the same token, which proves thread safety.
-	mu.Lock()
-	finalCallCount := callCount
-	mu.Unlock()
-
-	// At least one call should have been made
-	if finalCallCount < 1 {
-		t.Fatal("expected at least one API call")
-	}
-	
-	t.Logf("Made %d API calls for %d concurrent requests (caching working)", finalCallCount, numGoroutines)
-}
-
-// TestTokenManager_NoCredentials verifies proper error when credentials are missing.
-func TestTokenManager_NoCredentials(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	settings := &InstanceSettings{
-		BaseURL: "https://catalyst.example.com",
-		// No username/password
-	}
-
-	client := &http.Client{}
-
-	_, err := tm.getToken(ctx, "instance-1", settings, client)
-	if err == nil {
-		t.Fatal("expected error for missing credentials")
-	}
-	if err.Error() != "no username/password provided; cannot obtain token" {
-		t.Fatalf("unexpected error message: %v", err)
-	}
-}
-
-// TestTokenManager_TokenInBody verifies token extraction from JSON response body.
-func TestTokenManager_TokenInBody(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Return token in JSON body instead of header
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"Token": "body-token-123", "expiresIn": 7200}`))
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-
-	token, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if token != "body-token-123" {
-		t.Fatalf("expected 'body-token-123', got: %q", token)
-	}
-}
-
-// TestTokenManager_AlternateTokenField verifies fallback to alternate JSON field.
-func TestTokenManager_AlternateTokenField(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		// Use lowercase "token" field instead of "Token"
-		w.Write([]byte(`{"token": "alt-token-456", "expires_in": 3600}`))
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-
-	token, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if token != "alt-token-456" {
-		t.Fatalf("expected 'alt-token-456', got: %q", token)
-	}
-}
-
-// TestTokenManager_DefaultTTL verifies that default TTL is used when no expiry info is provided.
-func TestTokenManager_DefaultTTL(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Auth-Token", "default-ttl-token")
-		// No expiry information provided
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-
-	token, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if token != "default-ttl-token" {
-		t.Fatalf("expected 'default-ttl-token', got: %q", token)
-	}
-
-	// Check that a default expiry was set (55 minutes from now)
-	tm.mu.Lock()
-	entry := tm.cache["instance-1"]
-	tm.mu.Unlock()
-
-	now := time.Now().Unix()
-	expectedExpiry := now + (55 * 60)
-	// Allow 2 second variance for test execution time
-	if entry.ExpiresAt < expectedExpiry-2 || entry.ExpiresAt > expectedExpiry+2 {
-		t.Fatalf("expected expiry around %d, got %d", expectedExpiry, entry.ExpiresAt)
-	}
-}
-
-// TestTokenManager_MultipleInstances verifies that different instances have separate caches.
-func TestTokenManager_MultipleInstances(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	server1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Auth-Token", "instance1-token")
-		w.Header().Set("X-Auth-Token-Expires-In", "3600")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server1.Close()
-
-	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Auth-Token", "instance2-token")
-		w.Header().Set("X-Auth-Token-Expires-In", "3600")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server2.Close()
-
-	settings1 := &InstanceSettings{
-		BaseURL:  server1.URL,
-		Username: "user1",
-		Password: "pass1",
-	}
-
-	settings2 := &InstanceSettings{
-		BaseURL:  server2.URL,
-		Username: "user2",
-		Password: "pass2",
-	}
-
-	token1, err := tm.getToken(ctx, "instance-1", settings1, server1.Client())
-	if err != nil {
-		t.Fatalf("instance 1 error: %v", err)
-	}
-
-	token2, err := tm.getToken(ctx, "instance-2", settings2, server2.Client())
-	if err != nil {
-		t.Fatalf("instance 2 error: %v", err)
-	}
-
-	if token1 == token2 {
-		t.Fatal("expected different tokens for different instances")
-	}
-
-	if token1 != "instance1-token" {
-		t.Fatalf("expected 'instance1-token', got %q", token1)
-	}
-
-	if token2 != "instance2-token" {
-		t.Fatalf("expected 'instance2-token', got %q", token2)
-	}
-}
-
-// TestTokenManager_HTTPError verifies proper error handling for non-2xx responses.
-func TestTokenManager_HTTPError(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte("Invalid credentials"))
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "baduser",
-		Password: "badpass",
-	}
-
-	_, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err == nil {
-		t.Fatal("expected error for 401 response")
-	}
-	if !strings.Contains(err.Error(), "non-2xx") {
-		t.Fatalf("expected 'non-2xx' in error, got: %v", err)
-	}
-}
-
-// TestTokenManager_MissingTokenInResponse verifies error when token is not in response.
-func TestTokenManager_MissingTokenInResponse(t *testing.T) {
-	tm := newTokenManager()
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		// Return JSON without token field
-		w.Write([]byte(`{"status": "ok"}`))
-	}))
-	defer server.Close()
-
-	settings := &InstanceSettings{
-		BaseURL:  server.URL,
-		Username: "testuser",
-		Password: "testpass",
-	}
-
-	_, err := tm.getToken(ctx, "instance-1", settings, server.Client())
-	if err == nil {
-		t.Fatal("expected error when token is missing")
-	}
-	if err.Error() != "token not found in response" {
-		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
@@ -500,25 +269,5 @@ func TestParseMaxAge(t *testing.T) {
 			t.Errorf("parseMaxAge(%q) = (%d, %v), want (%d, %v)",
 				tt.input, got, ok, tt.expected, tt.ok)
 		}
-	}
-}
-
-// TestSetWithExpiry_MinTTL verifies that minimum TTL is applied for invalid expiry times.
-func TestSetWithExpiry_MinTTL(t *testing.T) {
-	tm := newTokenManager()
-
-	// Set token with expiry in the past
-	pastTime := time.Now().Add(-1 * time.Hour).Unix()
-	tm.setWithExpiry("test-uid", "test-token", pastTime)
-
-	tm.mu.Lock()
-	entry := tm.cache["test-uid"]
-	tm.mu.Unlock()
-
-	// Should have applied minimum TTL (5 minutes)
-	now := time.Now().Unix()
-	minExpiry := now + (5 * 60)
-	if entry.ExpiresAt < minExpiry-2 {
-		t.Fatalf("expected minimum TTL to be applied, got expiry %d, now %d", entry.ExpiresAt, now)
 	}
 }

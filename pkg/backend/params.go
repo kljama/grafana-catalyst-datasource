@@ -8,6 +8,7 @@ package backend
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +47,7 @@ func buildSiteHealthParamsFromQuery(q QueryModel, timestamp int64, limit int, of
 	// Clamp limit to sane values: default 50, min 1, max 50 (API max)
 	clampedLimit := clampLimit(limit, 50, 1, 50)
 	p.Set("limit", strconv.Itoa(clampedLimit))
-	
+
 	// Ensure offset is at least 1 (API uses 1-based indexing)
 	if offset < 1 {
 		offset = 1
@@ -75,7 +76,7 @@ func normalizePriority(priority string, severity string) (string, bool) {
 	if value == "" {
 		value = severity
 	}
-	
+
 	p := strings.ToUpper(strings.TrimSpace(value))
 	if _, ok := allowedPriority[p]; ok {
 		return p, true
@@ -92,7 +93,7 @@ func normalizeIssueStatus(issueStatus string, status string) (string, bool) {
 	if value == "" {
 		value = status
 	}
-	
+
 	s := strings.ToLower(strings.TrimSpace(value))
 	if _, ok := allowedIssueStatus[s]; ok {
 		return s, true
@@ -115,11 +116,16 @@ func clampLimit(n, def, min, max int) int {
 	return n
 }
 
+// pagingParams returns limit and offset only.
+func pagingParams(limit, offset int) url.Values {
+	return url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+}
+
 // buildAssuranceParamsFromQuery converts a QueryModel from the frontend into a
 // url.Values map for querying the assurance issues endpoint.
 func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageSize, offset int) url.Values {
 	p := url.Values{}
-	
+
 	// Only set time parameters if they are non-zero
 	if startTime > 0 {
 		p.Set("startTime", strconv.FormatInt(startTime, 10))
@@ -128,51 +134,59 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 		p.Set("endTime", strconv.FormatInt(endTime, 10))
 	}
 
-       if len(q.Priority) > 0 {
-	       for _, prio := range q.Priority {
-		       normPrio, ok := normalizePriority(prio, "")
-		       if ok {
-			       p.Add("priority", normPrio)
-		       }
-	       }
-       }
-       if len(q.Status) > 0 {
-	       for _, stat := range q.Status {
-		       normStatus, ok := normalizeIssueStatus(stat, "")
-		       if ok {
-			       p.Add("status", normStatus)
-		       }
-	       }
-       }
+	// Repeated values are sent once, so the URL stays short.
+	addUnique := func(name, value string, ok bool) {
+		if ok && !slices.Contains(p[name], value) {
+			p.Add(name, value)
+		}
+	}
+	for _, prio := range q.Priority {
+		v, ok := normalizePriority(prio, "")
+		addUnique("priority", v, ok)
+	}
+	for _, stat := range q.Status {
+		v, ok := normalizeIssueStatus(stat, "")
+		addUnique("status", v, ok)
+	}
 	if q.NetworkDeviceID != "" {
 		p.Set("networkDeviceId", q.NetworkDeviceID)
+	}
+	if q.NetworkDeviceIP != "" {
+		p.Set("networkDeviceIpAddress", q.NetworkDeviceIP)
 	}
 	if q.MACAddress != "" {
 		p.Set("macAddress", q.MACAddress)
 	}
-       // Send all site IDs as repeated keys, per API spec.
-       if len(q.SiteID) > 0 {
-	       for _, id := range q.SiteID {
-		       if id != "" {
-			       p.Add("siteId", id)
-		       }
-	       }
-       }
+	// Send all site IDs as repeated keys, per API spec.
+	if len(q.SiteID) > 0 {
+		for _, id := range q.SiteID {
+			if id != "" {
+				p.Add("siteId", id)
+			}
+		}
+	}
 	if q.IssueName != "" {
 		// The 'IssueName' from the UI corresponds to the 'name' of the issue in the API
 		p.Set("name", q.IssueName)
 	}
-	if q.AIDriven {
-		p.Set("aiDriven", "true")
+	// Unset filters are omitted; an explicit "false" (saved by v1.0.x) is sent.
+	if v, ok := q.AIDriven.Param(); ok {
+		p.Set("aiDriven", v)
 	}
-	if q.IsGlobal {
-		p.Set("isGlobal", "true")
+	if v, ok := q.IsGlobal.Param(); ok {
+		p.Set("isGlobal", v)
 	}
 
-	// Clamp limit to sane values: default 100, min 1, max 500
-	clampedLimit := clampLimit(pageSize, 100, 1, 500)
+	// Newest first, so that the limit cuts the oldest issues. The API sorts by
+	// name otherwise. Both values are case-sensitive.
+	p.Set("sortBy", "mostRecentOccurredTime")
+	p.Set("order", "desc")
+
+	// The API accepts a limit of 1..25 (issuesPageSize); anything larger is
+	// rejected or capped by Catalyst Center.
+	clampedLimit := clampLimit(pageSize, issuesPageSize, 1, issuesPageSize)
 	p.Set("limit", strconv.Itoa(clampedLimit))
-	
+
 	// Ensure offset is at least 1 (API uses 1-based indexing)
 	if offset < 1 {
 		offset = 1

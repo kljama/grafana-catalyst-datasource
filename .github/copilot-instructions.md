@@ -79,9 +79,9 @@ Catalyst Center Assurance APIs use `limit` and `offset` query parameters.
   - Set `offset=1` to retrieve the first record.
   - Do not use `offset=0`.
 - **Page Size:**
-  - The API supports a maximum `limit` of 1000 records per request.
-  - Clamp user limits between `1` and `1000`.
-  - Default to `25` or `100` records per page.
+  - The issues API accepts a `limit` of 1 to 25 per request and answers 400 otherwise.
+  - Clamp the row limit of a query between `1` and `1000` (default 100).
+  - Page sizes and all other limits are constants in `client.go` and `limits.go` (ADR-0007).
 - **Pagination Loop Termination:**
   - Stop the pagination loop when the returned record count is zero.
   - Stop the pagination loop when the returned record count is less than `limit`.
@@ -94,12 +94,12 @@ Follow Catalyst Center parameter naming and type rules:
 | Field | Catalyst Center Parameter | Expected Format / Values | Description |
 | :--- | :--- | :--- | :--- |
 | Time range | `startTime`, `endTime` | Integer epoch milliseconds | UTC timestamp in milliseconds |
-| Pagination | `limit` | Integer (`1` to `1000`) | Maximum records per request |
+| Pagination | `limit` | Integer (`1` to `25`) | Records per request of the issues API |
 | Pagination | `offset` | Integer (`>= 1`) | One-based starting record index |
-| Site filter | `siteId` | UUID string or comma-separated UUIDs | Example: `7f6c0f40-...` |
+| Site filter | `siteId` | UUID string, repeated for several sites | Example: `7f6c0f40-...` |
 | Device filter | `deviceId` | UUID string | Example: `9b2d3a10-...` |
 | Client filter | `macAddress` | Hexadecimal string | Colon-separated or hyphen-separated MAC |
-| Priority | `priority` | Uppercase comma-separated: `P1,P2,P3,P4` | API priority values |
+| Priority | `priority` | Uppercase `P1` to `P4`, repeated for several values | API priority values |
 | Issue status | `status` | Lowercase string: `active`, `resolved`, `ignored` | Note: Query parameter is `status`, response field is `issueStatus` |
 | AI-driven | `aiDriven` | Lowercase string: `"true"` or `"false"` | Boolean filter |
 
@@ -137,12 +137,12 @@ Follow Catalyst Center parameter naming and type rules:
 
 ### 3.7 HTTP Status Code Handling
 
-- `200 OK`: Request succeeded. Parse payload.
+- `200 OK`: Parse the payload. An answer that is not API JSON (HTML page) is an error.
 - `400 Bad Request`: Query parameters or UUID formats are invalid. Return an error message.
 - `401 Unauthorized`: Token expired or credentials invalid. Invalidate token cache, acquire a new token, and retry the request once.
-- `403 Forbidden`: User account lacks required permissions or token expired. Invalidate token cache, acquire a new token, and retry the request once.
-- `429 Too Many Requests`: Rate limit exceeded. Return a rate-limit error.
-- `5xx Server Error`: Catalyst Center service error. Log details and report error to Grafana.
+- `403 Forbidden`: The account lacks permissions. Do not log in again.
+- `429 Too Many Requests`: Retry once if `Retry-After` is at most 10 seconds, otherwise return a rate-limit error.
+- `5xx Server Error`: Return an error with API name, status and numeric `errorCode`. Never show or log upstream text above DEBUG level (ADR-0008).
 
 ---
 
@@ -153,19 +153,19 @@ All backend code lives in `pkg/backend/` and `cmd/grafana-catalyst-datasource/`.
 ### 4.1 Authentication and Token Management (`token.go`)
 
 - Do not implement custom authentication routines.
-- Always call `d.tm.getToken(ctx, instanceUID, settings, httpClient)` to get an authentication token.
+- Always send API requests with `Client.get` (`request.go`). It adds the token and applies limits and retries.
 - The token manager handles:
   1. Manual API token override from `InstanceSettings.APIToken`.
   2. Cached tokens with expiry validation.
   3. Automatic token acquisition with HTTP Basic Auth at `/dna/system/api/v1/auth/token`.
-  4. Automatic retry: On HTTP 401 or HTTP 403 responses, the datasource clears the cached token, requests a new token, and retries the API call once.
+  4. Automatic retry: On an HTTP 401 response, the client clears the cached token, requests a new token, and retries the API call once.
 
-### 4.2 URL Building and Reverse Proxy Support (`model.go`)
+### 4.2 URL Building and Reverse Proxy Support (`settings.go`)
 
-- Always use the URL helper functions in `model.go`:
+- Always use the URL helper functions in `settings.go`:
   - `TokenURL(baseURL)`: Returns the token endpoint path (`/dna/system/api/v1/auth/token`).
   - `IssuesURL(baseURL)`: Returns the issues endpoint path (`/dna/data/api/v1/assuranceIssues`).
-  - `SiteURL(baseURL)`: Returns the site lookup endpoint path (`/dna/intent/api/v2/site`).
+  - `SiteURL(baseURL)`: Returns the site lookup endpoint path (`/dna/intent/api/v1/sites`).
 - These helper functions call `dnacPrefix()`. This preserves reverse-proxy prefixes before `/dna`.
 - Do not build endpoint URLs by direct string concatenation.
 
@@ -186,16 +186,16 @@ All backend code lives in `pkg/backend/` and `cmd/grafana-catalyst-datasource/`.
   1. Reads `QueryModel` from `backend.DataQuery`.
   2. Paginates requests to `/dna/data/api/v1/assuranceIssues` until it reaches the user limit or receives an empty page.
   3. Uses a default page size of 25.
-  4. Enriches site IDs with site names if `qm.Enrich` is `true`.
+  4. Takes site names from the issue. The cached site list is only a fallback.
   5. Converts issues into a `data.Frame`.
-- **Enrichment Rule:** Collect all unique site IDs after the query loop. Make one bulk API request to `SiteURL()` with comma-separated IDs. Do not make individual API requests per issue row.
-- **Code Organization:** Keep `datasource.go` focused on orchestration. Move URL logic to `model.go` and parameter logic to `params.go`.
+- **Enrichment Rule:** Do not make API requests per issue row.
+- **Code Organization:** Keep `datasource.go` focused on orchestration. Keep URL logic in `settings.go` and parameter logic to `params.go`.
 
 ### 4.5 Resource Routing (`CallResource`)
 
 - `CallResource()` routes custom frontend resource requests:
-  - `sites`: Returns cached site hierarchy objects via `handleSitesRequest()`.
-  - `issues`: Forwards query requests to `/dna/data/api/v1/assuranceIssues` via `resourceIssues()` with authentication headers to power dynamic template variable resolution (`sites`, `devices`, `macs`).
+  - `sites`: Returns the cached site list.
+  - `issues`: Returns one page of issues. GET only; only `startTime`, `endTime`, `limit` and `offset` are used (ADR-0009).
   - Any other path: Returns HTTP 404 Not Found.
 
 ---
@@ -222,6 +222,8 @@ All frontend code lives in `src/`.
 - Users configure:
   - `baseUrl`: Base HTTP endpoint for Catalyst Center (example: `https://catalyst.example.com` or `https://proxy.corp/catalyst`).
   - `insecureSkipVerify`: Switch to disable TLS certificate verification for self-signed certificates.
+  - `allowInsecureHttp`: Switch that allows an `http://` base URL.
+  - `tlsAuthWithCACert`, `tlsCACert` (secure), `serverName`: Verified TLS with a private CA.
   - `username` and `password`: Secure fields used to obtain `X-Auth-Token`.
   - `apiToken`: Optional secure field to provide a pre-issued `X-Auth-Token`.
 - **Base URL Rule:** Do not append `/dna` or `/dna/intent/api` to `baseUrl`. The backend appends all API paths automatically.
@@ -240,7 +242,7 @@ All frontend code lives in `src/`.
   - `priority`: Multi-select (`P1`, `P2`, `P3`, `P4`).
   - `issueStatus`: Single-select (`ACTIVE`, `RESOLVED`, `IGNORED`).
   - `aiDriven`: Single-select (`Any`, `True`, `False`).
-  - `limit`: Maximum row count (default 25).
+  - `limit`: Maximum row count (default 100, at most 1000).
   - `enrich`: Switch labeled "Fetch full details" to enable backend site name enrichment.
 
 ### 5.5 Template Variable Editor (`VariableQueryEditor.tsx` and `datasource.ts`)
@@ -304,16 +306,16 @@ All frontend code lives in `src/`.
 
 1. Create and push an annotated Git tag:
    ```bash
-   export V=1.0.6
+   export V=1.4.0
    git tag -a v$V -m "Release v$V"
    git push origin v$V
    ```
 2. The GitHub Actions workflow (`.github/workflows/release.yml`) handles the release:
-   - Reads the version from the tag (`v1.0.6` -> `1.0.6`).
+   - Reads the version from the tag (`v1.4.0` -> `1.4.0`).
    - Runs `npm ci` and `npm run build`.
    - Builds backend binaries for `linux/amd64` using `Magefile.go`.
    - Packages the plugin into `grafana-catalyst-datasource-<version>.zip`.
-   - Generates a SHA-1 checksum file.
+   - Generates SHA-256 and SHA-1 checksum files and a build provenance attestation.
    - Publishes a GitHub Release with attached assets.
 
 ### 7.3 Release Option B — Local Packaging
@@ -322,7 +324,7 @@ Use this option to generate a local ZIP package for testing:
 
 1. Create a local Git tag (optional, recommended):
    ```bash
-   export V=1.0.6
+   export V=1.4.0
    git tag -a v$V -m "Release v$V"
    ```
 2. Execute the release script:

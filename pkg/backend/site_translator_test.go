@@ -47,11 +47,9 @@ func TestSiteTranslator_SuccessfulLookup(t *testing.T) {
 
 	inst := &dsInstance{
 		Settings: settings,
-		UID:      "test-instance-1",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	// Ensure cache is populated
 	err := st.EnsureCache(ctx)
@@ -108,11 +106,9 @@ func TestSiteTranslator_Caching(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	// First call - should hit the API to populate cache
 	err := st.EnsureCache(ctx)
@@ -183,11 +179,9 @@ func TestSiteTranslator_UnknownID(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	// Ensure cache is populated
 	err := st.EnsureCache(ctx)
@@ -237,11 +231,9 @@ func TestSiteTranslator_CacheRefresh(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	// Set a very short TTL for testing
 	st.cacheTTL = 100 * time.Millisecond
@@ -309,11 +301,9 @@ func TestSiteTranslator_GetSiteByID(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	err := st.EnsureCache(ctx)
 	if err != nil {
@@ -365,11 +355,9 @@ func TestSiteTranslator_GetSiteID(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	// Test exact case
 	id, err := st.GetSiteID(ctx, "Building A")
@@ -434,11 +422,9 @@ func TestSiteTranslator_GetAllSites(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	sites, err := st.GetAllSites(ctx)
 	if err != nil {
@@ -508,11 +494,9 @@ func TestSiteTranslator_Pagination(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	err := st.EnsureCache(ctx)
 	if err != nil {
@@ -559,11 +543,9 @@ func TestSiteTranslator_ThreadSafety(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	// Ensure cache is populated before concurrent access
 	err := st.EnsureCache(ctx)
@@ -630,11 +612,9 @@ func TestSiteTranslator_EmptyResponse(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	err := st.EnsureCache(ctx)
 	if err != nil {
@@ -674,11 +654,9 @@ func TestSiteTranslator_HTTPError(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	err := st.EnsureCache(ctx)
 	if err == nil {
@@ -725,11 +703,9 @@ func TestSiteTranslator_DoubleCheckLock(t *testing.T) {
 			Username: "user",
 			Password: "pass",
 		},
-		UID: "test-instance",
 	}
 
-	tm := newTokenManager()
-	st := NewSiteTranslator(server.Client(), inst, tm)
+	st := NewSiteTranslator(NewClient(server.Client(), inst.Settings))
 
 	// Normal TTL - cache will be fresh after first call
 	st.cacheTTL = 5 * time.Minute

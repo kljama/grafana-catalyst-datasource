@@ -3,566 +3,408 @@ package backend
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
-	"fmt"
-	"io"
+	"errors"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
 	log "github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
 
-// Datasource is the main backend implementation for the Catalyst datasource.
-// It holds shared resources like the token manager and site translators.
+// Datasource is the main backend implementation for the Catalyst datasource. It
+// passes each request to the instance of the datasource it belongs to and holds
+// no other state (ADR-0002).
 type Datasource struct {
-	tm *tokenManager
-	// A map of site translators, one for each datasource instance UID.
-	translators   map[string]*SiteTranslator
-	translatorMux sync.Mutex
+	im instancemgmt.InstanceManager
 }
 
-// dsInstance represents a single configured instance of the datasource.
-// It holds the parsed settings and the unique instance UID.
-type dsInstance struct {
-	Settings *InstanceSettings
-	UID      string
-}
+// NewDatasource creates the handler for all datasources of this plugin.
+func NewDatasource() *Datasource { return &Datasource{im: newInstanceManager()} }
 
-// NewDatasource creates a new datasource instance.
-func NewDatasource() *Datasource {
-	return &Datasource{
-		tm:          newTokenManager(),
-		translators: make(map[string]*SiteTranslator),
+var errNoSettings = errors.New("no datasource instance settings in plugin context")
+
+func (d *Datasource) instance(ctx context.Context, pc backend.PluginContext) (*dsInstance, error) {
+	if pc.DataSourceInstanceSettings == nil {
+		return nil, errNoSettings
 	}
-}
-
-// getSiteTranslator returns a site translator for the given instance.
-// If one doesn't exist, it creates and caches it.
-func (d *Datasource) getSiteTranslator(inst *dsInstance, httpClient *http.Client) *SiteTranslator {
-	d.translatorMux.Lock()
-	defer d.translatorMux.Unlock()
-
-	if t, ok := d.translators[inst.UID]; ok {
-		return t
-	}
-	t := NewSiteTranslator(httpClient, inst, d.tm)
-	d.translators[inst.UID] = t
-	log.DefaultLogger.Info("Created new site translator for instance", "uid", inst.UID)
-	return t
-}
-
-// httpClientFor creates an HTTP client that respects the InsecureSkipVerify setting.
-func (d *Datasource) httpClientFor(s *InstanceSettings) *http.Client {
-	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: s.InsecureSkipVerify}, //nolint:gosec
-	}
-	return &http.Client{Timeout: 30 * time.Second, Transport: tr}
-}
-
-// ---- helpers to read instance settings directly from PluginContext ----
-
-// getInstanceFromPluginContext retrieves and parses the settings for the current
-// datasource instance from the plugin context provided by Grafana.
-func getInstanceFromPluginContext(pc backend.PluginContext) (*dsInstance, error) {
-	ds := pc.DataSourceInstanceSettings
-	if ds == nil {
-		return nil, fmt.Errorf("no datasource instance settings in plugin context")
-	}
-	cfg, err := ParseInstanceSettings(ds.JSONData, ds.DecryptedSecureJSONData)
+	inst, err := d.im.Get(ctx, pc)
 	if err != nil {
 		return nil, err
 	}
-	return &dsInstance{
-		Settings: cfg,
-		UID:      ds.UID,
-	}, nil
+	return inst.(*dsInstance), nil
 }
 
 // ---- QueryData ----
 
 // QueryData is the primary method for handling data queries from Grafana panels.
-// It executes the following steps:
-//  1. Parses the query from the frontend.
-//  2. Uses the Client to fetch all relevant issues from the API (Client handles pagination and retries).
-//  3. Enriches the data by resolving site IDs to names using the SiteTranslator.
-//  4. Transforms the API response into a Grafana data.Frame.
 func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
-	resp := backend.NewQueryDataResponse()
-
-	inst, err := getInstanceFromPluginContext(req.PluginContext)
-	if err != nil {
+	inst, err := d.instance(ctx, req.PluginContext)
+	if errors.Is(err, errNoSettings) {
 		return nil, err
 	}
-	httpClient := d.httpClientFor(inst.Settings)
-	siteTranslator := d.getSiteTranslator(inst, httpClient)
-
-	// Ensure the site cache is warm before processing queries. This prevents
-	// repeated cache checks inside the loop.
-	if err := siteTranslator.EnsureCache(ctx); err != nil {
-		// Log the error but don't fail the whole query; it might still succeed
-		// if the cache is partially available or if no site enrichment is needed.
-		log.DefaultLogger.Error("Failed to ensure site cache", "err", err)
-	}
-
+	resp := backend.NewQueryDataResponse()
 	for _, q := range req.Queries {
-		dr := backend.DataResponse{}
-
-		// 1. Unmarshal the query model sent from the frontend.
-		var qm QueryModel
-		if err := json.Unmarshal(q.JSON, &qm); err != nil {
-			dr.Error = fmt.Errorf("invalid query model: %w", err)
-			resp.Responses[q.RefID] = dr
-			log.DefaultLogger.Error("Failed to unmarshal query model", "err", err, "json", string(q.JSON))
+		if err != nil { // invalid settings: show the reason on the panel
+			resp.Responses[q.RefID] = errorResponse(err)
 			continue
 		}
-		qm.TimeRange = q.TimeRange
-		log.DefaultLogger.Info("Executing query", "refId", q.RefID, "queryType", qm.QueryType, "limit", qm.Limit)
-		log.DefaultLogger.Debug("Full query model", "query", fmt.Sprintf("%+v", qm))
-
-		// If site IDs are not provided, but site names are, resolve them.
-		// This handles cases where the user might manually enter a site name.
-		if len(qm.SiteID) == 0 && len(qm.SiteName) > 0 {
-			log.DefaultLogger.Info("Resolving site names to IDs", "names", qm.SiteName)
-			var resolvedIDs []string
-			for _, name := range qm.SiteName {
-				siteID, err := siteTranslator.GetSiteID(ctx, name)
-				if err != nil {
-					// Log the error but continue, so one bad name doesn't fail the whole query.
-					log.DefaultLogger.Warn("failed to resolve site name", "name", name, "err", err)
-					continue
-				}
-				resolvedIDs = append(resolvedIDs, siteID)
-			}
-			qm.SiteID = resolvedIDs
-			log.DefaultLogger.Info("Resolved site IDs", "ids", resolvedIDs)
-		}
-
-		if strings.TrimSpace(qm.QueryType) == "siteHealth" {
-			log.DefaultLogger.Info("Routing to siteHealth handler")
-			frame, err := d.querySiteHealth(ctx, inst, qm, q.RefID, httpClient)
-			if err != nil {
-				dr.Error = err
-			} else {
-				dr.Frames = append(dr.Frames, frame)
-			}
-			resp.Responses[q.RefID] = dr
-			continue
-		}
-
-		log.DefaultLogger.Info("Routing to assuranceIssues handler")
-		issuesURL, err := IssuesURL(inst.Settings.BaseURL)
-		if err != nil {
-			dr.Error = err
-			resp.Responses[q.RefID] = dr
-			continue
-		}
-
-		// 2. Determine the hard limit for this query.
-		var hardLimit int64 = 1000 // A higher default hard limit
-		if qm.Limit != nil && *qm.Limit > 0 {
-			hardLimit = *qm.Limit
-		}
-		log.DefaultLogger.Info("Pagination configured", "hardLimit", hardLimit)
-
-		// Log warning if many sites are selected (may impact performance)
-		if len(qm.SiteID) > 5 {
-			log.DefaultLogger.Warn("Large number of sites selected may increase query time", "count", len(qm.SiteID))
-		}
-
-		// 3. Use the Client to fetch all issues (Client handles pagination and retries).
-		// Note: qm.Enrich field is reserved for future use (e.g., full device details).
-		// Site name enrichment always runs as it is efficient (see lines 228-241 in transformer.go).
-		client := NewClient(httpClient, d.tm, inst)
-		allIssues, err := client.FetchAllIssues(ctx, issuesURL, qm, hardLimit)
-		if err != nil {
-			dr.Error = err
-			resp.Responses[q.RefID] = dr
-			continue
-		}
-
-		// 4. Transform API response into Grafana data.Frame
-		frame := IssueResponseToDataFrame(ctx, allIssues, q.RefID, q.TimeRange, hardLimit, siteTranslator)
-		dr.Frames = append(dr.Frames, frame)
-		resp.Responses[q.RefID] = dr
+		resp.Responses[q.RefID] = inst.query(ctx, q)
 	}
 	return resp, nil
 }
 
-// querySiteHealth handles the specific logic for the 'siteHealth' query type.
-func (d *Datasource) querySiteHealth(ctx context.Context, inst *dsInstance, qm QueryModel, refID string, httpClient *http.Client) (*data.Frame, error) {
-	siteHealthURL, err := url.Parse(inst.Settings.BaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
+// errorStatus is 502 for a failed Catalyst Center request. Every other error
+// comes from the query or the settings.
+func errorStatus(err error) backend.Status {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		return backend.StatusBadGateway
 	}
-	prefix := dnacPrefix(siteHealthURL.Path)
-	siteHealthURL.Path = prefix + "/dna/intent/api/v1/site-health"
+	return backend.StatusBadRequest
+}
 
-	client := NewClient(httpClient, d.tm, inst)
-	var allSiteHealthData []map[string]any
+func errorResponse(err error) backend.DataResponse {
+	return backend.DataResponse{Error: err, Status: errorStatus(err), ErrorSource: backend.ErrorSourceDownstream}
+}
 
-	siteType := strings.TrimSpace(qm.SiteType)
-	if siteType != "" {
-		qmSite := qm
-		qmSite.SiteType = siteType
-		data, err := client.FetchAllSiteHealth(ctx, siteHealthURL, qmSite)
-		if err != nil {
-			return nil, err
+// query runs one query:
+//  1. Parses and checks the query from the frontend.
+//  2. Resolves site names to IDs.
+//  3. Fetches the data (Client handles pagination and retries).
+//  4. Transforms the API response into a Grafana data.Frame.
+func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.DataResponse {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+
+	var qm QueryModel
+	if err := json.Unmarshal(q.JSON, &qm); err != nil {
+		return errorResponse(errors.New("invalid query model: the query is not valid JSON or a field has the wrong type"))
+	}
+	if err := qm.validate(); err != nil {
+		return errorResponse(err)
+	}
+	qm.TimeRange = q.TimeRange
+	qm.normalize()
+
+	// Site names without IDs come from variables and hand-written queries. A name
+	// that cannot be resolved must not drop the filter: the result would show all
+	// sites.
+	unresolved := map[string]error{}
+	if len(qm.SiteID) == 0 {
+		for _, name := range qm.SiteName {
+			id, err := i.sites.GetSiteID(ctx, name)
+			if err != nil {
+				unresolved[name] = err
+				continue
+			}
+			qm.SiteID = append(qm.SiteID, id)
 		}
-		allSiteHealthData = data
-	} else {
-		// When siteType is not specified, Catalyst Center API defaults to AREA only.
-		// To ensure both areas and buildings (like child buildings under a city/area) are retrieved,
-		// we fetch both AREA and BUILDING.
-		qmArea := qm
-		qmArea.SiteType = "AREA"
-		areas, err := client.FetchAllSiteHealth(ctx, siteHealthURL, qmArea)
-		if err != nil {
-			log.DefaultLogger.Warn("Failed to fetch area site health", "err", err)
-		}
+	}
 
-		qmBuilding := qm
-		qmBuilding.SiteType = "BUILDING"
-		buildings, err := client.FetchAllSiteHealth(ctx, siteHealthURL, qmBuilding)
-		if err != nil {
-			log.DefaultLogger.Warn("Failed to fetch building site health", "err", err)
-		}
+	var frame *data.Frame
+	var err error
+	if strings.TrimSpace(qm.QueryType) == "siteHealth" {
+		frame, err = i.querySiteHealth(ctx, &qm, q.RefID, unresolved)
+	} else if err = firstUnresolved(qm.SiteName, unresolved); err == nil {
+		frame, err = i.queryIssues(ctx, &qm, q.RefID)
+	}
+	if err != nil {
+		return errorResponse(err)
+	}
+	if frameSize(frame) > maxFrameBytes {
+		return errorResponse(errResultTooLarge)
+	}
+	addNotices(frame, qm.notices)
+	return backend.DataResponse{Frames: data.Frames{frame}}
+}
 
-		seen := make(map[string]struct{})
-		for _, item := range append(areas, buildings...) {
-			id, _ := item["siteId"].(string)
-			id = strings.TrimSpace(id)
-			if id != "" {
-				lowerID := strings.ToLower(id)
-				if _, exists := seen[lowerID]; exists {
+var errResultTooLarge = errors.New("the result is too large; use filters or select fewer metrics")
+
+// frameSize estimates the size of a frame as JSON. The rows are limited already,
+// but one text can fill many columns: metric names match in any case.
+func frameSize(frame *data.Frame) int {
+	size := 0
+	for _, f := range frame.Fields {
+		size += jsonSize(f.Name) + cellBytes*f.Len()
+		for i := range f.Len() {
+			switch v, _ := f.ConcreteAt(i); v := v.(type) {
+			case string:
+				size += jsonSize(v)
+			case float64:
+				size += 24 - cellBytes // longest number
+			}
+		}
+	}
+	return size
+}
+
+// firstUnresolved returns the error of the first name that has one.
+func firstUnresolved(names []string, unresolved map[string]error) error {
+	for _, name := range names {
+		if err := unresolved[name]; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// queryIssues handles the assurance issues query type (the default).
+func (i *dsInstance) queryIssues(ctx context.Context, qm *QueryModel, refID string) (*data.Frame, error) {
+	limit, cutNotice := qm.issueLimit()
+	issues, incomplete, err := i.client.FetchAllIssues(ctx, *qm, limit)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case incomplete && len(issues) < limit:
+		qm.notices = append(qm.notices, "Catalyst Center did not return the complete list of issues.")
+	case incomplete && cutNotice != "":
+		qm.notices = append(qm.notices, cutNotice)
+	}
+	// Issues carry their site names. The site list is only a fallback, so it is
+	// requested only if an issue needs it.
+	if needsSiteList(issues) {
+		if err := i.sites.EnsureCache(ctx); err != nil {
+			log.DefaultLogger.Debug("Site list is unavailable, showing site IDs", "err", err)
+		}
+	}
+	return IssueResponseToDataFrame(ctx, issues, refID, qm.TimeRange, i.sites), nil
+}
+
+// addNotices adds warning notices (for example from QueryModel.normalize) to a
+// result frame.
+func addNotices(frame *data.Frame, notices []string) {
+	if len(notices) == 0 {
+		return
+	}
+	if frame.Meta == nil {
+		frame.Meta = &data.FrameMeta{}
+	}
+	for _, n := range notices {
+		frame.Meta.Notices = append(frame.Meta.Notices, data.Notice{Severity: data.NoticeSeverityWarning, Text: n})
+	}
+}
+
+// querySiteHealth handles the specific logic for the 'siteHealth' query type.
+// unresolved are the site names that are not in the site list. The rows carry
+// names and hierarchies themselves, so such a name is an error only if no row has it.
+func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID string, unresolved map[string]error) (*data.Frame, error) {
+	// When siteType is not specified, Catalyst Center API defaults to AREA only.
+	// To ensure both areas and buildings (like child buildings under a city/area) are retrieved,
+	// we fetch both AREA and BUILDING.
+	siteTypes := []string{"AREA", "BUILDING"}
+	if t := strings.TrimSpace(qm.SiteType); t != "" {
+		siteTypes = []string{t}
+	}
+
+	var all []map[string]any
+	var firstErr error
+	failed, used := 0, 0
+	seen := make(map[string]struct{})
+	for _, siteType := range siteTypes {
+		q := *qm
+		q.SiteType = siteType
+		sites, incomplete, err := i.client.FetchAllSiteHealth(ctx, q, &used)
+		if err != nil {
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+			qm.notices = append(qm.notices, "Sites of type "+siteType+" are missing: "+err.Error())
+			continue
+		}
+		if incomplete {
+			qm.notices = append(qm.notices, "The list of sites of type "+siteType+" is not complete.")
+		}
+		for _, item := range sites {
+			if id := strings.ToLower(strings.TrimSpace(getMapStr(item, "siteId"))); id != "" {
+				if _, exists := seen[id]; exists {
 					continue
 				}
-				seen[lowerID] = struct{}{}
+				seen[id] = struct{}{}
 			}
-			allSiteHealthData = append(allSiteHealthData, item)
+			all = append(all, item)
 		}
+	}
+	if failed == len(siteTypes) {
+		return nil, firstErr
+	}
+	for name := range unresolved {
+		if slices.ContainsFunc(all, func(row map[string]any) bool { return siteMatchesQuery(row, nil, []string{name}) }) {
+			delete(unresolved, name)
+		}
+	}
+	if err := firstUnresolved(qm.SiteName, unresolved); err != nil {
+		return nil, err
 	}
 
 	// Filter data based on user selections: siteId, siteName, parentSiteId, parentSiteName
-	allSiteHealthData = filterSiteHealthData(allSiteHealthData, qm)
-
-	if len(allSiteHealthData) > 0 {
-		var sampleKeys []string
-		for k := range allSiteHealthData[0] {
-			sampleKeys = append(sampleKeys, k)
-		}
-		sort.Strings(sampleKeys)
-		log.DefaultLogger.Debug("Site health sample record keys", "count", len(allSiteHealthData), "keys", sampleKeys, "sampleSite", allSiteHealthData[0]["siteName"])
-	}
-
-	// Transform API response into Grafana data.Frame
-	frame := SiteHealthResponseToDataFrame(allSiteHealthData, refID, qm.Metrics)
-	return frame, nil
-}
-
-// hasNonEmptyStrings checks if a slice contains at least one non-blank string.
-func hasNonEmptyStrings(slice []string) bool {
-	for _, s := range slice {
-		if strings.TrimSpace(s) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// filterSiteHealthData filters the site health results based on siteId, siteName,
-// parentSiteId, and parentSiteName filters from the query model.
-func filterSiteHealthData(allSiteHealthData []map[string]any, qm QueryModel) []map[string]any {
-	hasSiteFilter := hasNonEmptyStrings(qm.SiteID) || hasNonEmptyStrings(qm.SiteName)
-	hasParentFilter := strings.TrimSpace(qm.ParentSiteID) != "" || strings.TrimSpace(qm.ParentSiteName) != ""
-
-	if !hasSiteFilter && !hasParentFilter {
-		return allSiteHealthData
-	}
-
-	var filteredData []map[string]any
-	for _, siteData := range allSiteHealthData {
-		if hasSiteFilter && !siteMatchesQuery(siteData, qm.SiteID, qm.SiteName) {
-			continue
-		}
-		if hasParentFilter {
-			parentIDVal, _ := siteData["parentSiteId"].(string)
-			parentNameVal, _ := siteData["parentSiteName"].(string)
-			matchedParent := false
-			if qm.ParentSiteID != "" && strings.EqualFold(strings.TrimSpace(parentIDVal), strings.TrimSpace(qm.ParentSiteID)) {
-				matchedParent = true
-			}
-			if qm.ParentSiteName != "" && matchSiteNameOrHierarchy(parentNameVal, qm.ParentSiteName) {
-				matchedParent = true
-			}
-			if !matchedParent {
-				continue
-			}
-		}
-		filteredData = append(filteredData, siteData)
-	}
-	return filteredData
-}
-
-// siteMatchesQuery checks if a site health record matches the requested site IDs or site names.
-// It supports case-insensitive comparison, hierarchy paths, and parent site relationships.
-func siteMatchesQuery(siteData map[string]any, siteIDs []string, siteNames []string) bool {
-	idVal, _ := siteData["siteId"].(string)
-	nameVal, _ := siteData["siteName"].(string)
-	parentIDVal, _ := siteData["parentSiteId"].(string)
-	parentNameVal, _ := siteData["parentSiteName"].(string)
-
-	trimmedID := strings.TrimSpace(idVal)
-	trimmedParentID := strings.TrimSpace(parentIDVal)
-
-	for _, targetID := range siteIDs {
-		targetID = strings.TrimSpace(targetID)
-		if targetID == "" {
-			continue
-		}
-		if strings.EqualFold(trimmedID, targetID) || strings.EqualFold(trimmedParentID, targetID) {
-			return true
-		}
-	}
-
-	for _, targetName := range siteNames {
-		targetName = strings.TrimSpace(targetName)
-		if targetName == "" {
-			continue
-		}
-		if matchSiteNameOrHierarchy(nameVal, targetName) || matchSiteNameOrHierarchy(parentNameVal, targetName) {
-			return true
-		}
-	}
-	return false
-}
-
-// matchSiteNameOrHierarchy checks if a site name matches target directly or as any segment in a hierarchy path.
-// e.g., "Global/Österreich/Wien" matches "Wien", "Österreich", or "Global".
-// It also handles leading/trailing whitespace (e.g. " All Sites") and subpaths (e.g. "Österreich/Wien").
-func matchSiteNameOrHierarchy(fullName, target string) bool {
-	fullName = strings.TrimSpace(fullName)
-	target = strings.TrimSpace(target)
-	if fullName == "" || target == "" {
-		return false
-	}
-	if strings.EqualFold(fullName, target) {
-		return true
-	}
-
-	cleanFullParts := strings.Split(fullName, "/")
-	cleanTargetParts := strings.Split(target, "/")
-
-	for i := range cleanFullParts {
-		cleanFullParts[i] = strings.TrimSpace(cleanFullParts[i])
-	}
-	for i := range cleanTargetParts {
-		cleanTargetParts[i] = strings.TrimSpace(cleanTargetParts[i])
-	}
-
-	// 1. Match against any single segment
-	for _, seg := range cleanFullParts {
-		if strings.EqualFold(seg, target) {
-			return true
-		}
-	}
-
-	// 2. Normalized path subpath match (e.g. "Österreich/Wien" in "Global/Österreich/Wien")
-	normFull := "/" + strings.ToLower(strings.Join(cleanFullParts, "/")) + "/"
-	normTarget := "/" + strings.ToLower(strings.Join(cleanTargetParts, "/")) + "/"
-	return strings.Contains(normFull, normTarget)
-}
-
-// firstNonEmpty returns the first non-empty string from a list of arguments.
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// firstNonZero returns the first non-zero int64 from a list of arguments.
-func firstNonZero(vals ...int64) int64 {
-	for _, v := range vals {
-		if v != 0 {
-			return v
-		}
-	}
-	return 0
+	return SiteHealthResponseToDataFrame(filterSiteHealthData(all, *qm), refID, qm.Metrics)
 }
 
 // ---- CheckHealth ----
 
 // CheckHealth is called by Grafana to verify that the datasource is configured correctly.
 func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRequest) (*backend.CheckHealthResult, error) {
-	inst, err := getInstanceFromPluginContext(req.PluginContext)
+	result := func(status backend.HealthStatus, msg string) (*backend.CheckHealthResult, error) {
+		return &backend.CheckHealthResult{Status: status, Message: msg}, nil
+	}
+	inst, err := d.instance(ctx, req.PluginContext)
 	if err != nil {
-		return &backend.CheckHealthResult{
-			Status:  backend.HealthStatusError,
-			Message: "instance error: " + err.Error(),
-		}, nil
-	}
-	httpClient := d.httpClientFor(inst.Settings)
-
-	// 1. Verify that we can obtain an authentication token.
-	if _, err := d.tm.getToken(ctx, inst.UID, inst.Settings, httpClient); err != nil {
-		return &backend.CheckHealthResult{
-			Status:  backend.HealthStatusError,
-			Message: "token error: " + err.Error(),
-		}, nil
+		return result(backend.HealthStatusError, "Invalid data source settings: "+err.Error())
 	}
 
-	// 2. Perform a lightweight API call to the site translator to ensure connectivity.
-	siteTranslator := d.getSiteTranslator(inst, httpClient)
-	if _, err := siteTranslator.GetAllSites(ctx); err != nil {
-		return &backend.CheckHealthResult{
-			Status:  backend.HealthStatusError,
-			Message: "Health check failed: could not fetch sites. " + err.Error(),
-		}, nil
+	// 1. Log in with the stored credentials, even if a cached token is valid.
+	if err := inst.client.tokens.Fresh(ctx); err != nil {
+		return result(backend.HealthStatusError, "Login to Catalyst Center failed: "+err.Error())
 	}
 
-	return &backend.CheckHealthResult{
-		Status:  backend.HealthStatusOk,
-		Message: "Successfully connected to Catalyst Center and fetched sites.",
-	}, nil
+	// 2. Probe the assurance issues API: it is what every issue panel needs, so it
+	//    decides pass or fail.
+	if err := inst.probeIssues(ctx); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
+			return result(backend.HealthStatusError, "The assurance issues API ("+issuesPath+") was not found. This plugin requires Catalyst Center 3.1.6 or later.")
+		}
+		return result(backend.HealthStatusError, err.Error())
+	}
+
+	// 3. The site list only provides site names and the site picker. A failure is
+	//    reported as a warning, not as a failed check.
+	sites, err := inst.sites.GetAllSites(ctx)
+	switch {
+	case err != nil:
+		return result(backend.HealthStatusOk, "Connected to Catalyst Center; the assurance issues API works. Warning: the site list is unavailable, so site names and the site picker will not work: "+err.Error())
+	case inst.sites.Incomplete():
+		return result(backend.HealthStatusOk, "Connected to Catalyst Center; the assurance issues API works. Warning: only the first "+strconv.Itoa(len(sites))+" sites could be loaded.")
+	}
+	return result(backend.HealthStatusOk, "Successfully connected to Catalyst Center: assurance issues and site list are available.")
+}
+
+// probeIssues requests one assurance issue.
+func (i *dsInstance) probeIssues(ctx context.Context) error {
+	_, err := i.issuesPage(ctx, 1, pagingParams(1, 1))
+	return err
+}
+
+// issuesPage requests one page of issues and returns {"response": [...]} with at
+// most limit issues.
+func (i *dsInstance) issuesPage(ctx context.Context, limit int, params url.Values) ([]byte, error) {
+	endpoint, err := IssuesURL(i.Settings.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := i.client.get(ctx, apiIssues, endpoint, params)
+	if err != nil {
+		return nil, err
+	}
+	p, err := decodeList(apiIssues, resp, limit, copyRaw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"response": append([]json.RawMessage{}, p.items...)})
 }
 
 // ---- CallResource ----
 
-// CallResource handles custom API requests from the frontend.
+// CallResource handles the two requests of the frontend that are not queries
+// (ADR-0009): GET sites (site picker) and GET issues (template variables).
 func (d *Datasource) CallResource(ctx context.Context, req *backend.CallResourceRequest, sender backend.CallResourceResponseSender) error {
-	switch req.Path {
-	case "sites":
-		return d.handleSitesRequest(ctx, req, sender)
-	case "issues":
-		inst, err := getInstanceFromPluginContext(req.PluginContext)
+	if req.Path != "sites" && req.Path != "issues" {
+		return sendResourceError(sender, http.StatusNotFound, "not found")
+	}
+	if req.Method != http.MethodGet {
+		return sendResourceError(sender, http.StatusMethodNotAllowed, "only GET is allowed")
+	}
+	inst, err := d.instance(ctx, req.PluginContext)
+	if errors.Is(err, errNoSettings) {
+		return sendResourceError(sender, http.StatusInternalServerError, err.Error())
+	}
+	if err != nil {
+		return sendResourceError(sender, http.StatusBadRequest, "Invalid data source settings: "+err.Error())
+	}
+
+	var body []byte
+	if req.Path == "sites" {
+		var sites []Site
+		if sites, err = inst.sites.GetAllSites(ctx); err == nil {
+			body, err = json.Marshal(sites)
+		}
+	} else {
+		body, err = inst.resourceIssues(ctx, req.URL)
+	}
+	if err != nil {
+		// Never pass an upstream status on: Grafana would read a 401 as its own.
+		return sendResourceError(sender, int(errorStatus(err)), err.Error())
+	}
+	return sendResourceJSON(sender, http.StatusOK, body)
+}
+
+func sendResourceJSON(sender backend.CallResourceResponseSender, status int, body []byte) error {
+	return sender.Send(&backend.CallResourceResponse{
+		Status:  status,
+		Body:    body,
+		Headers: map[string][]string{"Content-Type": {"application/json"}},
+	})
+}
+
+// sendResourceError answers a resource request with a JSON error body. Grafana
+// parses resource responses as JSON and shows the "message" field; a plain-text
+// body surfaces as "Unexpected token ... is not valid JSON" instead.
+func sendResourceError(sender backend.CallResourceResponseSender, status int, msg string) error {
+	body, _ := json.Marshal(map[string]string{"message": msg})
+	return sendResourceJSON(sender, status, body)
+}
+
+// resourceIssues returns one page of issues.
+func (i *dsInstance) resourceIssues(ctx context.Context, rawURL string) ([]byte, error) {
+	params, err := issuesResourceParams(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	limit, _ := strconv.Atoi(params.Get("limit"))
+	body, err := i.issuesPage(ctx, limit, params)
+	from, _ := strconv.ParseInt(params.Get("startTime"), 10, 64)
+	to, _ := strconv.ParseInt(params.Get("endTime"), 10, 64)
+	return body, explainIssuesError(err, from, to)
+}
+
+// issuesResourceParams reads the parameters of the issues resource. Only
+// startTime, endTime, limit and offset are used, everything else is dropped.
+// limit and offset are moved into the range of the API.
+func issuesResourceParams(rawURL string) (url.Values, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, errors.New("the request URL is not valid")
+	}
+	in, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, errors.New("the query parameters are not valid")
+	}
+	out := pagingParams(issuesPageSize, 1)
+	for _, p := range []struct {
+		name      string
+		low, high int64
+	}{
+		{"startTime", 0, 1 << 53},
+		{"endTime", 0, 1 << 53},
+		{"limit", 1, issuesPageSize},
+		{"offset", 1, 1<<31 - 1},
+	} {
+		if !in.Has(p.name) {
+			continue
+		}
+		n, err := strconv.ParseInt(in.Get(p.name), 10, 64)
 		if err != nil {
-			return sender.Send(&backend.CallResourceResponse{
-				Status: http.StatusInternalServerError,
-				Body:   []byte("failed to get instance settings: " + err.Error()),
-			})
+			return nil, errors.New("the parameter " + p.name + " must be a whole number")
 		}
-		httpClient := d.httpClientFor(inst.Settings)
-		return d.resourceIssues(ctx, inst, req, sender, httpClient)
-	default:
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusNotFound,
-			Body:   []byte("not found"),
-		})
+		out.Set(p.name, strconv.FormatInt(min(max(n, p.low), p.high), 10))
 	}
-}
-
-// handleSitesRequest fetches all sites using the translator and returns them as JSON.
-func (d *Datasource) handleSitesRequest(ctx context.Context, req *backend.CallResourceRequest, sender backend.CallResourceResponseSender) error {
-	inst, err := getInstanceFromPluginContext(req.PluginContext)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusInternalServerError,
-			Body:   []byte("failed to get instance settings: " + err.Error()),
-		})
-	}
-	httpClient := d.httpClientFor(inst.Settings)
-	siteTranslator := d.getSiteTranslator(inst, httpClient)
-
-	sites, err := siteTranslator.GetAllSites(ctx)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusInternalServerError,
-			Body:   []byte("failed to fetch sites: " + err.Error()),
-		})
-	}
-
-	body, err := json.Marshal(sites)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusInternalServerError,
-			Body:   []byte("failed to marshal sites to JSON: " + err.Error()),
-		})
-	}
-
-	return sender.Send(&backend.CallResourceResponse{
-		Status:  http.StatusOK,
-		Body:    body,
-		Headers: map[string][]string{"Content-Type": {"application/json"}},
-	})
-}
-
-// resourceIssues handles requests to the /issues resource path. It forwards the
-// query parameters from the frontend to the Catalyst Center issues API.
-func (d *Datasource) resourceIssues(ctx context.Context, inst *dsInstance, req *backend.CallResourceRequest, sender backend.CallResourceResponseSender, httpClient *http.Client) error {
-	issuesURL, err := IssuesURL(inst.Settings.BaseURL)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusBadRequest,
-			Body:   []byte("bad baseUrl: " + err.Error()),
-		})
-	}
-
-	var rawQuery string
-	if req.URL != "" {
-		if u, err := url.Parse(req.URL); err == nil {
-			rawQuery = u.RawQuery
-		}
-	}
-
-	q := ""
-	if rawQuery != "" {
-		q = "?" + rawQuery
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, issuesURL+q, nil)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusInternalServerError,
-			Body:   []byte("failed to create request: " + err.Error()),
-		})
-	}
-
-	tok, err := d.tm.getToken(ctx, inst.UID, inst.Settings, httpClient)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusUnauthorized,
-			Body:   []byte("token: " + err.Error()),
-		})
-	}
-	httpReq.Header.Set("X-Auth-Token", tok)
-
-	httpResp, err := httpClient.Do(httpReq)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusBadGateway,
-			Body:   []byte("request failed: " + err.Error()),
-		})
-	}
-	defer httpResp.Body.Close()
-
-	body, err := io.ReadAll(httpResp.Body)
-	if err != nil {
-		return sender.Send(&backend.CallResourceResponse{
-			Status: http.StatusInternalServerError,
-			Body:   []byte("failed to read response: " + err.Error()),
-		})
-	}
-
-	return sender.Send(&backend.CallResourceResponse{
-		Status:  httpResp.StatusCode,
-		Body:    body,
-		Headers: map[string][]string{"Content-Type": {"application/json"}},
-	})
-}
-
-// min returns the minimum of two integers.
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
+	return out, nil
 }

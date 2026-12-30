@@ -20,13 +20,16 @@ import {
   type CatalystVariableQuery,
 } from './types';
 import { parseError } from './errors';
+import { migrateQuery } from './migrations';
+import { parseVariableQuery } from './variableQuery';
 import { logger } from './logger';
 
 type InstanceSettings = DataSourceInstanceSettings<CatalystJsonData>;
 
 // PAGE_SIZE: Number of rows to fetch per page when populating template variables.
+// The assuranceIssues API accepts at most 25 per request, and its offset starts at 1.
 // MAX_PAGES: Maximum number of pages to fetch (prevents excessive API calls).
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 25;
 const MAX_PAGES = 5; // variable helper only
 
 export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJsonData> {
@@ -53,23 +56,27 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
   }
 
   // applyTemplateVariables is a required method that Grafana uses to substitute
-  // template variables into a query before sending it to the backend.
+  // template variables into a query before sending it to the backend. It also runs
+  // for Explore links (interpolateVariablesInQueries).
+  //
+  // Missing fields must stay undefined: templateSrv.replace(undefined) returns '',
+  // and the backend expects lists for siteId/siteName.
   applyTemplateVariables(query: CatalystQuery, scopedVars: ScopedVars): CatalystQuery {
     const templateSrv = getTemplateSrv();
-    const replaceValue = (val: string | string[] | undefined) => {
-      if (Array.isArray(val)) {
-        return val.map((v) => templateSrv.replace(v, scopedVars));
-      }
-      return templateSrv.replace(val as string | undefined, scopedVars);
-    };
+    const q = migrateQuery(query);
+    const replaceString = (val: string | undefined) =>
+      val === undefined ? undefined : templateSrv.replace(val, scopedVars);
+    const replaceList = (val: string[] | undefined) =>
+      val === undefined ? undefined : val.map((v) => templateSrv.replace(v, scopedVars)).filter((v) => v !== '');
 
     return {
-      ...query,
-      siteId: replaceValue(query.siteId) as any,
-      networkDeviceId: templateSrv.replace(query.networkDeviceId, scopedVars),
-      macAddress: templateSrv.replace(query.macAddress, scopedVars),
-      parentSiteName: templateSrv.replace(query.parentSiteName, scopedVars),
-      siteName: replaceValue(query.siteName) as any,
+      ...q,
+      siteId: replaceList(q.siteId),
+      siteName: replaceList(q.siteName),
+      networkDeviceId: replaceString(q.networkDeviceId),
+      networkDeviceIpAddress: replaceString(q.networkDeviceIpAddress),
+      macAddress: replaceString(q.macAddress),
+      parentSiteName: replaceString(q.parentSiteName),
     };
   }
 
@@ -79,11 +86,13 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
    * - priorities: Returns static list P1..P4
    * - issueStatuses: Returns static list ACTIVE/IGNORED/RESOLVED
    * - sites, devices, macs: Fetches recent issues and extracts unique values for the given keys
+   * The query is the object saved by the variable editor or its text form, e.g. priorities().
    */
   async metricFindQuery(raw?: CatalystVariableQuery | string): Promise<MetricFindValue[]> {
-    const q = (raw || { type: 'priorities' }) as CatalystVariableQuery;
+    const q = raw ? parseVariableQuery(raw) : ({ type: 'priorities' } as const);
+    const search = q && 'search' in q ? getTemplateSrv().replace(q.search) : undefined;
 
-    switch (q.type) {
+    switch (q?.type) {
       case 'priorities':
         return ['P1', 'P2', 'P3', 'P4'].map((v) => ({ text: v, value: v }));
 
@@ -91,13 +100,13 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
         return ['ACTIVE', 'IGNORED', 'RESOLVED'].map((v) => ({ text: v, value: v }));
 
       case 'sites':
-        return this.uniqueFromIssues(['siteId'], q.search);
+        return this.uniqueFromIssues(['siteId'], search);
 
       case 'devices':
-        return this.uniqueFromIssues(['deviceId', 'deviceIp', 'device'], q.search);
+        return this.uniqueFromIssues(['deviceId', 'deviceIp', 'device'], search);
 
       case 'macs':
-        return this.uniqueFromIssues(['macAddress', 'clientMac'], q.search);
+        return this.uniqueFromIssues(['macAddress', 'clientMac'], search);
 
       default:
         return [];
@@ -117,7 +126,7 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
     const start = now - 24 * 60 * 60 * 1000;
     const s = (search ?? '').toLowerCase().trim();
 
-    let offset = 0;
+    let offset = 1;
     for (let page = 0; page < MAX_PAGES; page++) {
       const params = new URLSearchParams({
         startTime: String(start),

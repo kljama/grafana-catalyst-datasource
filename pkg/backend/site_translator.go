@@ -2,145 +2,124 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
+	"golang.org/x/sync/singleflight"
 )
 
 // SiteTranslator provides a thread-safe, caching mechanism for resolving
 // site IDs to site names and vice-versa. It fetches all sites from the API
 // and builds an in-memory lookup table to avoid repeated API calls.
+//
+// Requests run outside the lock and are shared by all waiting callers. A failed
+// refresh keeps the old list and is not repeated for failureCacheTime.
 type SiteTranslator struct {
-	httpClient *http.Client
-	inst       *dsInstance
-	tm         *tokenManager
-
-	// Mutex to protect concurrent access to the cache
-	mu sync.RWMutex
-	// Caches for quick lookups
-	idToSite map[string]Site // Changed from idToName
-	nameToID map[string]string
-	allSites []Site
-	// lastRefresh tracks when the cache was last populated.
-	lastRefresh time.Time
+	client  *Client
+	refresh singleflight.Group
 	// cacheTTL defines how long the cache is considered valid.
 	cacheTTL time.Duration
+
+	mu          sync.RWMutex
+	idToSite    map[string]Site
+	nameToID    map[string]string
+	allSites    []Site
+	incomplete  bool      // the list was cut by a limit
+	lastRefresh time.Time // zero: never loaded
+	failure     error
+	failedUntil time.Time
 }
 
 // NewSiteTranslator creates a new translator instance.
-func NewSiteTranslator(httpClient *http.Client, inst *dsInstance, tm *tokenManager) *SiteTranslator {
-	return &SiteTranslator{
-		httpClient:  httpClient,
-		inst:        inst,
-		tm:          tm,
-		idToSite:    make(map[string]Site), // Changed from idToName
-		nameToID:    make(map[string]string),
-		allSites:    make([]Site, 0),
-		cacheTTL:    5 * time.Minute, // Cache is valid for 5 minutes
-		lastRefresh: time.Time{},     // Zero time indicates never refreshed
-	}
+func NewSiteTranslator(client *Client) *SiteTranslator {
+	return &SiteTranslator{client: client, cacheTTL: 5 * time.Minute}
 }
 
 // EnsureCache ensures that the site cache is populated and not stale.
-// If the cache is empty or has expired, it triggers a refresh.
+// If the cache is empty or has expired, it triggers a refresh. An old list is
+// used if the refresh fails.
 func (st *SiteTranslator) EnsureCache(ctx context.Context) error {
-	st.mu.RLock()
-	isStale := time.Since(st.lastRefresh) > st.cacheTTL
-	st.mu.RUnlock()
-
-	if isStale {
-		log.DefaultLogger.Info("Site cache is stale or empty, refreshing...")
-		return st.refresh(ctx)
+	if done, err := st.cached(); done {
+		return err
 	}
-	return nil
-}
-
-// refresh fetches all sites from the Catalyst Center API and rebuilds the cache.
-func (st *SiteTranslator) refresh(ctx context.Context) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-
-	// Double-check if another goroutine refreshed while we were waiting for the lock.
-	if time.Since(st.lastRefresh) < st.cacheTTL {
+	err := shared(ctx, apiSites, &st.refresh, "sites", siteListTimeout, st.load)
+	if err != nil && st.loaded() {
 		return nil
 	}
+	return err
+}
 
-	siteURL, err := SiteURL(st.inst.Settings.BaseURL)
+// cached reports whether no request is needed: the list is fresh, or the last
+// request failed a short time ago.
+func (st *SiteTranslator) cached() (bool, error) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	loaded := !st.lastRefresh.IsZero()
+	switch {
+	case loaded && time.Since(st.lastRefresh) <= st.cacheTTL:
+		return true, nil
+	case time.Now().Before(st.failedUntil):
+		if loaded {
+			return true, nil
+		}
+		return true, st.failure
+	}
+	return false, nil
+}
+
+func (st *SiteTranslator) loaded() bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return !st.lastRefresh.IsZero()
+}
+
+// load fetches all sites from the Catalyst Center API and rebuilds the cache.
+func (st *SiteTranslator) load(ctx context.Context) error {
+	// Another refresh may have finished since the caller looked.
+	if done, err := st.cached(); done {
+		return err
+	}
+	sites, incomplete, err := st.client.fetchSites(ctx)
 	if err != nil {
-		return fmt.Errorf("bad site baseUrl: %w", err)
+		// Remember only answers of the site list API. The token source remembers
+		// failed logins by itself, and other failures sent nothing.
+		var ae *apiError
+		if errors.As(err, &ae) && ae.api == apiSites && !ae.unsent {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			st.failure, st.failedUntil = err, time.Now().Add(failureCacheTime)
+		}
+		return err
 	}
 
-	token, err := st.tm.getToken(ctx, st.inst.UID, st.inst.Settings, st.httpClient)
-	if err != nil {
-		return fmt.Errorf("token for site lookup: %w", err)
-	}
-
-	var allSites []Site
-	limit := 500 // Fetch 500 sites per page as per API docs
-	offset := 1  // API is 1-based
-
-	for {
-		params := url.Values{}
-		params.Set("limit", strconv.Itoa(limit))
-		params.Set("offset", strconv.Itoa(offset))
-		reqURL := siteURL + "?" + params.Encode()
-
-		httpReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-		httpReq.Header.Set("X-Auth-Token", token)
-		httpReq.Header.Set("Accept", "application/json")
-
-		httpResp, err := st.httpClient.Do(httpReq)
-		if err != nil {
-			return fmt.Errorf("site request failed on page offset %d: %w", offset, err)
-		}
-
-		if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-			body, _ := io.ReadAll(httpResp.Body)
-			httpResp.Body.Close()
-			return fmt.Errorf("site endpoint returned %s: %s", httpResp.Status, string(body))
-		}
-
-		var envelope SiteEnvelope
-		if err := json.NewDecoder(httpResp.Body).Decode(&envelope); err != nil {
-			httpResp.Body.Close()
-			return fmt.Errorf("failed to decode site response: %w", err)
-		}
-		httpResp.Body.Close()
-
-		allSites = append(allSites, envelope.Response...)
-
-		if len(envelope.Response) < limit {
-			break // This was the last page
-		}
-		offset += limit
-	}
-
-	// Rebuild the caches
-	idToSite := make(map[string]Site) // Changed from idToName
-	nameToID := make(map[string]string)
-	for _, site := range allSites {
+	idToSite := make(map[string]Site, len(sites))
+	nameToID := make(map[string]string, len(sites))
+	for _, site := range sites {
 		if site.ID != "" && site.Name != "" {
-			idToSite[site.ID] = site // Store the whole site object
+			idToSite[site.ID] = site
 			// Use lowercase for the name-to-ID map for case-insensitive lookups
 			nameToID[strings.ToLower(site.Name)] = site.ID
 		}
 	}
 
-	st.idToSite = idToSite // Changed from idToName
-	st.nameToID = nameToID
-	st.allSites = allSites
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.idToSite, st.nameToID, st.allSites, st.incomplete = idToSite, nameToID, sites, incomplete
 	st.lastRefresh = time.Now()
-
-	log.DefaultLogger.Info("Site cache refreshed successfully", "sites_loaded", len(allSites))
+	st.failure, st.failedUntil = nil, time.Time{}
+	log.DefaultLogger.Debug("Site list loaded", "sites", len(sites), "incomplete", incomplete)
 	return nil
+}
+
+// Incomplete reports whether the cached list was cut by a limit.
+func (st *SiteTranslator) Incomplete() bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return st.incomplete
 }
 
 // GetSiteByID retrieves a full Site object by its ID.
@@ -165,20 +144,20 @@ func (st *SiteTranslator) GetSiteName(ctx context.Context, id string) (string, e
 // GetSiteID resolves a site name to its ID using the cache (case-insensitive).
 func (st *SiteTranslator) GetSiteID(ctx context.Context, name string) (string, error) {
 	if err := st.EnsureCache(ctx); err != nil {
-		return "", fmt.Errorf("failed to ensure site cache: %w", err)
+		return "", fmt.Errorf("site '%s' could not be looked up: %w", name, err)
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	if id, ok := st.nameToID[strings.ToLower(name)]; ok {
 		return id, nil
 	}
-	return "", fmt.Errorf("site with name '%s' not found in cache", name)
+	return "", fmt.Errorf("site '%s' not found", name)
 }
 
 // GetAllSites returns a copy of all sites from the cache.
 func (st *SiteTranslator) GetAllSites(ctx context.Context) ([]Site, error) {
 	if err := st.EnsureCache(ctx); err != nil {
-		return nil, fmt.Errorf("failed to ensure site cache: %w", err)
+		return nil, err
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()

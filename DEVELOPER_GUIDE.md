@@ -64,11 +64,20 @@ The plugin follows a **backend-driven architecture** where:
 │   └── module.ts          # Plugin registration
 │
 ├── pkg/backend/           # Backend source code (Go)
-│   ├── datasource.go      # Main datasource implementation
-│   ├── token.go           # Token management & caching
+│   ├── datasource.go      # Queries, health check, resource routes
+│   ├── instance.go        # State of one datasource (ADR-0002)
+│   ├── settings.go        # Settings and base URL checks
+│   ├── httpclient.go      # HTTP client, TLS, redirects
+│   ├── request.go         # Single requests, retries, error texts
+│   ├── client.go          # Paged lists
+│   ├── limits.go          # All limits (ADR-0007)
+│   ├── site_translator.go # Site list cache
+│   ├── token.go           # Login and token cache
 │   ├── model.go           # Data models
 │   ├── params.go          # API parameter building
 │   └── *_test.go          # Unit tests
+│
+├── docs/adr/              # Architecture decisions
 │
 ├── tests/                 # E2E tests
 │   ├── configEditor.spec.ts
@@ -272,7 +281,9 @@ Main backend implementation:
 Token acquisition and caching:
 - Automatic token refresh on expiry
 - Multiple token expiry detection methods
-- Per-datasource instance caching
+- One token source per datasource instance, one shared login for concurrent callers
+- A failed login is not repeated for 30 seconds
+- A 401 of one API blocks only this API (ADR-0007)
 - Fallback TTL when expiry not provided
 
 #### Models (`pkg/backend/model.go`)
@@ -300,10 +311,10 @@ Data structures:
 Used for template variables and health checks:
 
 ```
-GET /resources/issues?limit=100&offset=0&startTime=<ms>&endTime=<ms>
+GET /resources/issues?limit=25&offset=1&startTime=<ms>&endTime=<ms>
 ```
 
-Returns raw API response for processing in frontend.
+Returns one page of issues as `{"response": [...]}`. Only these four parameters are used (ADR-0009). `GET /resources/sites` returns the cached site list.
 
 ---
 

@@ -5,15 +5,80 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-30
+
+Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
+
+This is a security release. Update from every earlier version. The decisions behind it are in [docs/adr](https://github.com/kljama/grafana-catalyst-datasource/tree/main/docs/adr).
+
+### Before you update
+- **http:// base URLs stop working** until you turn on "Allow unencrypted HTTP" (`jsonData.allowInsecureHttp: true`). This also applies to provisioned data sources.
+- **A base URL with a user name or password** (`https://user:password@host`) is refused. Use the credential fields.
+- **A base URL that redirects to another host** no longer works. Enter the final address.
+- **Queries without a limit** return 100 issues instead of 1000. The maximum per query is 1000.
+- **Queries with more than 50 sites** return an error.
+- **A query with an unknown site name** returns the error "site 'X' not found". Before, the filter was dropped and the panel showed the issues of all sites. A dashboard variable with an empty value still removes the filter and shows all sites.
+- **Provisioned security settings must have the right type.** `"true"` in quotes is an error for `insecureSkipVerify`, `allowInsecureHttp` and `tlsAuthWithCACert`. `"false"` in quotes counts as `false`. A wrong type of a setting without effect on the security, such as `timeout: "30"`, is ignored as before, with a warning in the log.
+- **Names of settings are case-sensitive** (`baseUrl`, not `baseURL`).
+- Panels saved with this version do not work in 1.0.5.
+
+### Security
+- **Data sources are isolated from each other:** Token and site list were cached per UID. With several organizations on one Grafana, another organization's admin could obtain the Catalyst Center token by reusing the UID.
+- **Changed settings take effect within seconds:** An edit left the old token, password and TLS setting in use until the plugin restarted, including a "Skip TLS verification" that had been turned off.
+- **Redirects** are followed only on the same host. The token was sent to every redirect target before.
+- **Limits** for rows, sites, pages, answer size, concurrent requests and logins. One query could use up the request budget of all users.
+- **Memory:** Lists are decoded element by element, up to the requested number. A small compressed answer could need several GB and stop the plugin for all organizations. The memory of one query is limited, including its result (below 200 MiB in the tests).
+- **Grafana's diagnostics download** contains no requests of this plugin, because they carry the service token.
+- **Error messages and logs** no longer contain text from Catalyst Center or from a proxy, which could include the token.
+- **The resource route `issues`** accepts GET and four known parameters only.
+- Built with Go 1.27.5 and current modules. The releases up to 1.0.5 used Go 1.24.6, which has known vulnerabilities.
+- Releases carry a SHA-256 file and a build provenance attestation.
+
+### Added
+- **Verified TLS with a private CA:** CA certificate and TLS server name in the data source settings (`tlsAuthWithCACert`, `tlsCACert`, `serverName`), so that "Skip TLS verification" is no longer needed. The factory certificate of an appliance needs both.
+- **Warnings in the settings** for unencrypted HTTP and for skipped TLS verification.
+- **Query editor:** Device IP filter.
+- **Variables:** Text queries such as `priorities()` or `sites(search:"x")`, and dashboard variables in the search text.
+- Proxy support through `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
+
+### Changed
+- **Issues are sorted by their last occurrence, newest first.** A limit now cuts the oldest issues. All selected sites share one series of requests instead of one per site.
+- **Fewer requests to Catalyst Center:** The site list is requested only when it is needed. A failed login or site list is not repeated for 30 seconds.
+- **Rate limit (429):** One retry if Catalyst Center asks for a wait of at most 10 seconds, otherwise a clear error.
+- **Save & test** logs in with the stored credentials, at most once in 10 seconds. A wrong password no longer passes because of a cached token.
+- **A 401 of one API,** for example because the account lacks a role, does not affect queries to the other APIs.
 
 ### Fixed
+- **An answer that is not API data,** for example the web page that Catalyst Center sends for a wrong path, is an error. It looked like "no issues", and Save & test passed.
+- **Time ranges over 180 days** show the reason instead of a raw error.
+- **The variable editor is back.** Variables saved by 1.0.5 can be edited again.
+- **Queries run after a change in the editor.** Opening a panel no longer marks it as changed.
+- **Query Type** is no longer empty for saved and new panels. Site Type is shown after reopening.
+- **A device filter saved by 1.0.x** is visible and can be removed.
+- **The help link** in the settings points to the current repository.
+- **Site health:** A failed request is shown as an error or a notice instead of an empty table.
+- **Issue queries with a limit above 25:** The backend requested 50 issues per page, but the Catalyst Center API accepts at most 25. Depending on the server, such queries (including the default limit of 100) failed with HTTP 400 or never returned more than 25 issues per site. Pages are now 25 issues.
+- **Dashboards saved with v1.0.4/v1.0.5:** Saved issue panels failed with "invalid query model" or silently lost filters after the upgrade. Old query shapes are accepted again:
+  - a single `siteId` string, and a missing `siteId`/`siteName`;
+  - the legacy `issueStatus` and `severity` fields;
+  - `aiDriven` saved as `'true'`/`'false'`. An explicit `'false'` again means "only issues that are not AI-driven".
+  - the legacy `deviceId`: a device UUID filters by `networkDeviceId`, and an IP address by `networkDeviceIpAddress`. Other values are ignored, with a notice on the panel.
+- **Explore from an issue panel:** Opening an older issue panel in Explore no longer crashes the query editor.
+- **Save & test on Catalyst Center 3.1.6:** Failed with "site endpoint returned 502 Bad Gateway", because the site list used the deprecated `GET /dna/intent/api/v2/site`. The site list now uses `GET /dna/intent/api/v1/sites`.
+- **Health check:** Now tests the assurance issues API, which every issue panel needs, and reports a missing API as "requires Catalyst Center 3.1.6 or later". A failing site list is shown as a warning instead of failing the check.
+- **Error messages from the plugin backend:** Resource errors (site list, issues passthrough) are now sent as JSON. Grafana shows the real reason instead of "Unexpected token ... is not valid JSON". The site picker shows why sites could not be loaded instead of "No options found".
+- **Site list on systems that fail large pages:** Some Catalyst Center 3.1.6 systems answer a site-list page of 500 with "502 Bad Gateway: An invalid response was received from the upstream server". The plugin now retries the same page with 100, then 25 sites.
+- **Site names in the issues table:** Taken from the issue's own `siteName`/`siteHierarchy`, so they show even when the site list is unavailable (previously the site UUID was shown). Parent Site is the next level up in the hierarchy.
+- **Site picker errors:** No more Grafana error popup when switching query types; the picker shows the reason itself.
+- **Template variable helper:** Requests issues with offset 1 and pages of 25, as the API requires. The backend passthrough also corrects out-of-range paging values.
 - **Site Health Real-time Query:** Omit `timestamp` parameter for near real-time queries so Catalyst Center returns current health data instead of an empty snapshot list.
 - **Site Health Filtering:** Added case-insensitive matching for `siteId` and support for filtering by `siteName`, `parentSiteId`, and `parentSiteName` (including child buildings under a selected area/campus).
 - **Site Health DataFrame Generation:** Fixed `siteName` and `siteId` column population types, metric discovery, and deterministic column ordering.
 - **Site Health Client Metrics:** Added transparent alias and fallback mapping between Catalyst Center client count metric names (`numberOfClients`, `numberOfWiredClients`, `numberOfWirelessClients`, `wiredGoodClients`, `wirelessGoodClients`) and query model metric names (`clientCount`, `totalNumberOfConnectedWiredClients`, `totalNumberOfActiveWirelessClients`), with automatic client summation. Added native Cisco API metric options to the query editor.
 
 ## [1.3.0] - 2025-10-09
+
+Not released separately; part of 1.4.0.
 
 ### Changed
 - **Site Health Query:** Refactored the `siteHealth` query to remove the time series generation. It now makes a single API call to fetch the current values and displays them in a table, simplifying the visualization and reducing backend load.
@@ -22,6 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Expanded Site Health Metrics:** Added a comprehensive list of new metrics to the `siteHealth` query editor, including device counts (`accessTotalCount`, `apDeviceTotalCount`, etc.) and more detailed health scores.
 
 ## [1.2.0] - 2025-09-30
+
+Not released separately; part of 1.4.0.
 
 ### Fixed
 - **Site Health Metrics:** Fixed an issue where `clientCount` and `healthScore` were returning zero due to incorrect metric name mapping in the backend.
@@ -39,6 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Improved Docker Workflow:** The build and deployment process now correctly uses `docker compose down` to ensure a clean environment.
 
 ## [1.1.0] - 2025-09-29
+
+Not released separately; part of 1.4.0.
 
 ### Added
 - **Endpoint filter feature:** Users can now select the API endpoint in the data source config, enabling support for multiple endpoints and dynamic query editor filters.
