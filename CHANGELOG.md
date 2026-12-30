@@ -17,8 +17,9 @@ This is a security release. Update from every earlier version. The decisions beh
 - **A base URL that redirects to another host** no longer works. Enter the final address.
 - **Queries without a limit** return 100 issues instead of 1000. The maximum per query is 1000.
 - **Queries with more than 50 sites** return an error.
-- **A query with an unknown site name** returns the error "site 'X' not found". Before, the filter was dropped and the panel showed the issues of all sites.
-- **Provisioned settings must have the right type and spelling.** `insecureSkipVerify: "true"` (a text) is an error, and names are case-sensitive (`baseUrl`, not `baseURL`).
+- **A query with an unknown site name** returns the error "site 'X' not found". Before, the filter was dropped and the panel showed the issues of all sites. A dashboard variable with an empty value still removes the filter and shows all sites.
+- **Provisioned security settings must have the right type.** `"true"` in quotes is an error for `insecureSkipVerify`, `allowInsecureHttp` and `tlsAuthWithCACert`. `"false"` in quotes counts as `false`. A wrong type of a setting without effect on the security, such as `timeout: "30"`, is ignored as before, with a warning in the log.
+- **Names of settings are case-sensitive** (`baseUrl`, not `baseURL`).
 - Panels saved with this version do not work in 1.0.5.
 
 ### Security
@@ -26,7 +27,7 @@ This is a security release. Update from every earlier version. The decisions beh
 - **Changed settings take effect within seconds:** An edit left the old token, password and TLS setting in use until the plugin restarted, including a "Skip TLS verification" that had been turned off.
 - **Redirects** are followed only on the same host. The token was sent to every redirect target before.
 - **Limits** for rows, sites, pages, answer size, concurrent requests and logins. One query could use up the request budget of all users.
-- **Memory:** Lists are decoded element by element, up to the requested number. A small compressed answer could need several GB and stop the plugin for all organizations.
+- **Memory:** Lists are decoded element by element, up to the requested number. A small compressed answer could need several GB and stop the plugin for all organizations. The memory of one query is limited, including its result (below 200 MiB in the tests).
 - **Grafana's diagnostics download** contains no requests of this plugin, because they carry the service token.
 - **Error messages and logs** no longer contain text from Catalyst Center or from a proxy, which could include the token.
 - **The resource route `issues`** accepts GET and four known parameters only.

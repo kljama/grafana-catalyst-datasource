@@ -66,7 +66,7 @@ datasources:
       tlsCACert: $CATALYST_CA
 ```
 
-The names are case-sensitive, and `true` and `false` must be written without quotes.
+The names are case-sensitive. Write `true` and `false` without quotes: `"true"` in quotes is an error for the settings above and for `insecureSkipVerify` and `allowInsecureHttp`.
 
 Use a Catalyst Center account with read-only rights. Everyone who can query the data source sees what this account sees.
 
@@ -106,6 +106,8 @@ Use the following functions in the Variable Query Editor to create dynamic filte
 - `devices(search:"<text>")`: Fetches unique device IDs from recent issues.
 - `macs(search:"<text>")`: Fetches unique MAC addresses from recent issues.
 
+A variable with an empty value, for example an empty text box or a query variable without options, removes its filter: the panel then shows the data of **all** sites (or devices, or MAC addresses), without a notice. A filter with a variable that does not exist is not removed: depending on the field, the panel shows an error or an empty table.
+
 ---
 
 ## Troubleshooting
@@ -125,7 +127,8 @@ Error messages show the API name, the HTTP status and the numeric error code of 
 
 Common messages:
 
-- **site 'X' not found**: The query filters by a site name that Catalyst Center does not have, or by a dashboard variable without a value.
+- **site 'X' not found**: The query filters by a site name that Catalyst Center does not have, or by a dashboard variable that does not exist. A variable with an empty value is no error, see [Template Variables](#template-variables).
+- **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.
 - **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.
 - **the data source setting jsonData.… must be …**: A provisioned setting has the wrong type, for example `"true"` in quotes.
 

@@ -109,6 +109,18 @@ describe('DataSource', () => {
   expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$ip', {});
     });
 
+    // An empty text box or a query variable without options: all sites, not an error.
+    it('removes the filter of a variable with an empty value', () => {
+      mockTemplateSrv.replace = jest.fn((value) => (value === '$empty' ? '' : value));
+      const result = datasource.applyTemplateVariables(
+        { refId: 'A', queryType: 'alerts', siteId: ['$empty'], siteName: ['$empty', '$missing'], macAddress: '$empty' },
+        {}
+      );
+      expect(result.siteId).toEqual([]);
+      expect(result.siteName).toEqual(['$missing']);
+      expect(result.macAddress).toBe('');
+    });
+
     it('should handle undefined values', () => {
       const query: CatalystQuery = {
         refId: 'A',
