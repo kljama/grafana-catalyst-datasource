@@ -214,9 +214,9 @@ func TestDecodeList(t *testing.T) {
 		`"text"`:                                 -1,
 		`{"response":[{"issueId":"1"}`:           -1,
 	} {
-		list, err := decodeList[map[string]any](apiIssues, &response{status: 200, body: []byte(body)})
-		if (want < 0) != (err != nil) || want >= 0 && len(list) != want {
-			t.Errorf("%q: %d items, %v; want %d", body, len(list), err, want)
+		list, err := decodeList(apiIssues, &response{status: 200, body: []byte(body)}, 10, decodeFields)
+		if (want < 0) != (err != nil) || want >= 0 && len(list.items) != want {
+			t.Errorf("%q: %d items, %v; want %d", body, len(list.items), err, want)
 		}
 	}
 }

@@ -3,10 +3,14 @@ package backend
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"hash"
+	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	log "github.com/grafana/grafana-plugin-sdk-go/backend/log"
 )
@@ -43,6 +47,7 @@ type pageQuery[T any] struct {
 	maxItems  int // 0: no limit
 	maxPages  int
 	params    func(limit, offset int) url.Values
+	decode    itemDecoder[T]
 	key       func(T) string // identifies an item; "" if it has no identity
 }
 
@@ -50,9 +55,10 @@ type pageQuery[T any] struct {
 // list was cut by maxItems or maxPages, or because the server repeats a page.
 // Items that move to the next page while reading are returned once.
 func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []T, incomplete bool, err error) {
-	seen := map[string]struct{}{}
+	seenItems := map[string]struct{}{}
+	seenPages := map[[sha256.Size]byte]struct{}{}
 	offset, size, total := 1, 0, 0
-	for page := 0; page < q.maxPages; page++ {
+	for n := 0; n < q.maxPages; n++ {
 		limit := q.pageSizes[size]
 		if q.maxItems > 0 {
 			limit = min(limit, q.maxItems-len(items))
@@ -67,79 +73,216 @@ func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []
 			}
 			return nil, false, err
 		}
-		if total += len(resp.body); total > maxListBytes {
-			return nil, false, tooLargeError(q.api)
-		}
-		list, err := decodeList[T](q.api, resp)
+		p, err := decodeList(q.api, resp, limit, q.decode)
 		if err != nil {
 			return nil, false, err
 		}
-		if len(list) > limit {
-			list = list[:limit]
+		if total += p.memory; total > maxListBytes {
+			return nil, false, tooLargeError(q.api)
 		}
 
-		before := len(items)
-		for _, it := range list {
+		// A page repeats if none of its identifiable items is new, or if it is
+		// equal to an earlier page.
+		_, repeated := seenPages[p.hash]
+		seenPages[p.hash] = struct{}{}
+		known, added := 0, 0
+		fresh := p.items[:0:0]
+		for _, it := range p.items {
 			if k := q.key(it); k != "" {
-				if _, dup := seen[k]; dup {
+				if _, dup := seenItems[k]; dup {
+					known++
 					continue
 				}
-				seen[k] = struct{}{}
+				seenItems[k] = struct{}{}
+				added++
 			}
-			items = append(items, it)
+			fresh = append(fresh, it)
 		}
-		switch {
-		case len(list) < limit: // a short page is the last one
-			return items, false, nil
-		case len(items) == before:
+		repeated = repeated || (known > 0 && added == 0)
+		full := len(p.items) == limit
+		if full && repeated {
 			log.DefaultLogger.Warn("Catalyst Center repeats a page, stopping", "api", q.api, "offset", offset)
 			return items, true, nil
-		case q.maxItems > 0 && len(items) >= q.maxItems:
+		}
+		items = append(items, fresh...)
+		if !full { // a short page is the last one
+			return items, false, nil
+		}
+		if q.maxItems > 0 && len(items) >= q.maxItems {
 			return items, true, nil
 		}
-		offset += len(list)
+		offset += len(p.items)
 	}
 	log.DefaultLogger.Warn("Page limit reached", "api", q.api, "pages", q.maxPages)
 	return items, true, nil
 }
 
-// decodeList reads a list answer: {"response": [...]} or a plain array. Any other
-// 2xx answer is an error: Catalyst Center answers unknown paths with 200 and the
-// HTML of its web UI, and so do login pages of proxies.
-//
-// The first byte decides between the two forms, so a page is decoded only once.
-func decodeList[T any](api string, r *response) ([]T, error) {
-	notAPI := &apiError{api: api, msg: "answered with something else than API data, for example a web page; check the base URL and any proxy in between"}
-	trimmed := bytes.TrimSpace(r.body)
-	if len(trimmed) == 0 {
-		return nil, notAPI
-	}
-	switch trimmed[0] {
-	case '[':
-		var list []T
-		if json.Unmarshal(trimmed, &list) != nil {
-			return nil, notAPI
-		}
-		return list, nil
-	case '{':
-		var env struct {
-			Response []T `json:"response"`
-		}
-		if json.Unmarshal(trimmed, &env) != nil {
-			return nil, notAPI
-		}
-		if len(env.Response) == 0 { // an empty list, or no list at all?
-			var probe struct {
-				Response json.RawMessage `json:"response"`
-			}
-			if json.Unmarshal(trimmed, &probe) != nil || len(probe.Response) == 0 {
-				return nil, notAPI
-			}
-		}
-		return env.Response, nil
-	}
-	return nil, notAPI
+// page is the decoded part of one list answer.
+type page[T any] struct {
+	items  []T
+	memory int               // estimated size of items in memory
+	hash   [sha256.Size]byte // of the elements as received
 }
+
+// itemDecoder decodes one JSON object of a list and estimates the memory that the
+// result needs. raw is reused for the next element.
+type itemDecoder[T any] func(raw []byte) (item T, memory int, err error)
+
+// decodeList reads the first limit elements of a list answer: {"response": [...]}
+// or a plain array of objects. Any other 2xx answer is an error: Catalyst Center
+// answers unknown paths with 200 and the HTML of its web UI, and so do login pages
+// of proxies.
+//
+// The elements are decoded one by one and the rest is not read. Decoding the whole
+// answer would need up to 150 times its size (ADR-0007).
+func decodeList[T any](api string, r *response, limit int, decode itemDecoder[T]) (page[T], error) {
+	notAPI := &apiError{api: api, msg: "answered with something else than API data, for example a web page; check the base URL and any proxy in between"}
+	d := listDecoder[T]{dec: json.NewDecoder(bytes.NewReader(r.body)), limit: limit, decode: decode, hash: sha256.New()}
+	err := d.document()
+	switch {
+	case errors.Is(err, errItemTooLarge):
+		return page[T]{}, tooLargeError(api)
+	case err != nil && !errors.Is(err, errLimitReached):
+		return page[T]{}, notAPI
+	}
+	d.hash.Sum(d.page.hash[:0])
+	return d.page, nil
+}
+
+var (
+	errLimitReached = errors.New("enough elements")
+	errItemTooLarge = errors.New("element too large")
+	errNotAList     = errors.New("not a list of objects")
+)
+
+type listDecoder[T any] struct {
+	dec    *json.Decoder
+	limit  int
+	decode itemDecoder[T]
+	hash   hash.Hash
+	page   page[T]
+}
+
+func (d *listDecoder[T]) document() error {
+	start, err := d.dec.Token()
+	if err != nil {
+		return err
+	}
+	switch start {
+	case json.Delim('['):
+		err = d.elements()
+	case json.Delim('{'):
+		err = d.envelope()
+	default:
+		err = errNotAList
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := d.dec.Token(); !errors.Is(err, io.EOF) { // text after the answer
+		return errNotAList
+	}
+	return nil
+}
+
+func (d *listDecoder[T]) envelope() error {
+	found := false
+	for d.dec.More() {
+		name, err := d.dec.Token()
+		if err != nil {
+			return err
+		}
+		if s, _ := name.(string); found || !strings.EqualFold(s, "response") {
+			if err := d.dec.Decode(&ignored{}); err != nil {
+				return err
+			}
+			continue
+		}
+		found = true
+		value, err := d.dec.Token()
+		if err != nil {
+			return err
+		}
+		switch value {
+		case nil: // null: an empty list
+		case json.Delim('['):
+			if err := d.elements(); err != nil {
+				return err
+			}
+		default:
+			return errNotAList
+		}
+	}
+	if !found {
+		return errNotAList
+	}
+	_, err := d.dec.Token() // }
+	return err
+}
+
+func (d *listDecoder[T]) elements() error {
+	var raw json.RawMessage
+	for d.dec.More() {
+		if len(d.page.items) == d.limit {
+			return errLimitReached
+		}
+		if err := d.dec.Decode(&raw); err != nil {
+			return err
+		}
+		if len(raw) == 0 || raw[0] != '{' {
+			return errNotAList
+		}
+		if len(raw) > maxItemBytes {
+			return errItemTooLarge
+		}
+		item, memory, err := d.decode(raw)
+		if err != nil {
+			return err
+		}
+		d.page.items = append(d.page.items, item)
+		d.page.memory += memory
+		_, _ = d.hash.Write(raw)
+	}
+	_, err := d.dec.Token() // ]
+	return err
+}
+
+// ignored skips a JSON value without storing it.
+type ignored struct{}
+
+func (*ignored) UnmarshalJSON([]byte) error { return nil }
+
+// scalar keeps a string, number or boolean. Lists and objects become nil: no
+// column can show them, and they would need the most memory.
+type scalar struct{ value any }
+
+func (s *scalar) UnmarshalJSON(b []byte) error {
+	if b[0] == '[' || b[0] == '{' {
+		return nil
+	}
+	return json.Unmarshal(b, &s.value)
+}
+
+// decodeFields decodes an issue or a site health row.
+func decodeFields(raw []byte) (map[string]any, int, error) {
+	var fields map[string]scalar
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, 0, err
+	}
+	m := make(map[string]any, len(fields))
+	for name, s := range fields {
+		m[name] = s.value
+	}
+	return m, len(raw) + len(fields)*fieldMemory, nil
+}
+
+func decodeSite(raw []byte) (s Site, memory int, err error) {
+	err = json.Unmarshal(raw, &s)
+	return s, len(raw), err
+}
+
+// copyRaw keeps the element as it is.
+func copyRaw(raw []byte) (json.RawMessage, int, error) { return bytes.Clone(raw), len(raw), nil }
 
 // isGatewayStatus reports whether status is a gateway error that a smaller
 // request may avoid.
@@ -165,7 +308,8 @@ func (c *Client) FetchAllIssues(ctx context.Context, qm QueryModel, limit int) (
 		params: func(limit, offset int) url.Values {
 			return buildAssuranceParamsFromQuery(qm, from, to, limit, offset)
 		},
-		key: func(it map[string]any) string { return getMapStr(it, "issueId") },
+		decode: decodeFields,
+		key:    func(it map[string]any) string { return getMapStr(it, "issueId") },
 	})
 	return issues, incomplete, explainIssuesError(err, from, to)
 }
@@ -195,6 +339,7 @@ func (c *Client) FetchAllSiteHealth(ctx context.Context, qm QueryModel) (sites [
 		params: func(limit, offset int) url.Values {
 			return buildSiteHealthParamsFromQuery(qm, qm.TimeRange.To.UnixMilli(), limit, offset)
 		},
+		decode: decodeFields,
 		// The aggregate row "All Sites" has no ID.
 		key: func(it map[string]any) string {
 			return firstNonEmpty(getMapStr(it, "siteId"), getMapStr(it, "siteName"))
@@ -216,6 +361,7 @@ func (c *Client) fetchSites(ctx context.Context) (sites []Site, incomplete bool,
 		pageSizes: []int{500, 100, 25},
 		maxPages:  maxListPages,
 		params:    pagingParams,
+		decode:    decodeSite,
 		key:       func(s Site) string { return s.ID },
 	})
 }

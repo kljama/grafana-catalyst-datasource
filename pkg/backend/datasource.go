@@ -244,13 +244,13 @@ func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRe
 
 // probeIssues requests one assurance issue.
 func (i *dsInstance) probeIssues(ctx context.Context) error {
-	_, err := i.issuesPage(ctx, pagingParams(1, 1))
+	_, err := i.issuesPage(ctx, 1, pagingParams(1, 1))
 	return err
 }
 
-// issuesPage requests one page of issues and returns the body, which is checked
-// to be an issue list.
-func (i *dsInstance) issuesPage(ctx context.Context, params url.Values) ([]byte, error) {
+// issuesPage requests one page of issues and returns {"response": [...]} with at
+// most limit issues.
+func (i *dsInstance) issuesPage(ctx context.Context, limit int, params url.Values) ([]byte, error) {
 	endpoint, err := IssuesURL(i.Settings.BaseURL)
 	if err != nil {
 		return nil, err
@@ -259,10 +259,11 @@ func (i *dsInstance) issuesPage(ctx context.Context, params url.Values) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := decodeList[json.RawMessage](apiIssues, resp); err != nil {
+	p, err := decodeList(apiIssues, resp, limit, copyRaw)
+	if err != nil {
 		return nil, err
 	}
-	return resp.body, nil
+	return json.Marshal(map[string]any{"response": append([]json.RawMessage{}, p.items...)})
 }
 
 // ---- CallResource ----
@@ -322,7 +323,8 @@ func (i *dsInstance) resourceIssues(ctx context.Context, rawURL string) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	body, err := i.issuesPage(ctx, params)
+	limit, _ := strconv.Atoi(params.Get("limit"))
+	body, err := i.issuesPage(ctx, limit, params)
 	from, _ := strconv.ParseInt(params.Get("startTime"), 10, 64)
 	to, _ := strconv.ParseInt(params.Get("endTime"), 10, 64)
 	return body, explainIssuesError(err, from, to)

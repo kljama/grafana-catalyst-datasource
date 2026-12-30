@@ -17,8 +17,12 @@ const (
 	maxMetrics        = 200 // selected metrics or discovered columns of a site health query
 	maxFieldLength    = 512 // bytes of one filter value
 
-	maxBodyBytes          = 32 << 20 // one answer, after decompression
-	maxListBytes          = 64 << 20 // all pages of one list
+	// The largest real page is 500 sites or 25 issues, which is well below 1 MiB.
+	maxBodyBytes          = 8 << 20  // one answer, after decompression
+	maxItemBytes          = 1 << 20  // one element of a list
+	maxListBytes          = 64 << 20 // all pages of one list in memory, estimated
+	fieldMemory           = 64       // memory of one decoded field besides its text
+	maxErrorBytes         = 64 << 10 // error body that is searched for an errorCode
 	maxListPages          = 200      // site list and site health
 	maxConcurrentRequests = 5        // per data source
 

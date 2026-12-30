@@ -141,3 +141,5 @@ func TestSec_R1_DiagnosticsCaptureCarriesNoSecret(t *testing.T) {
 		}
 	}
 }
+
+var tokenOnly = map[string]string{"apiToken": "t"}

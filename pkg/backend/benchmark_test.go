@@ -62,7 +62,7 @@ func BenchmarkDecodeList(b *testing.B) {
 		b.Run(c.name+"/current", func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := decodeList[map[string]any](apiIssues, &response{status: 200, body: c.body}); err != nil {
+				if _, err := decodeList(apiIssues, &response{status: 200, body: c.body}, 25, decodeFields); err != nil {
 					b.Fatal(err)
 				}
 			}

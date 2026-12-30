@@ -111,7 +111,7 @@ func (u *upstream) send(api string, req *http.Request) (*response, error) {
 }
 
 func tooLargeError(api string) error {
-	return &apiError{api: api, msg: fmt.Sprintf("answered with more data than the plugin accepts (%d MiB)", maxBodyBytes>>20)}
+	return &apiError{api: api, msg: "answered with more data than the plugin accepts"}
 }
 
 // transportError turns a failure without a usable HTTP answer into an apiError
@@ -217,6 +217,9 @@ func excerpt(s string, secrets ...string) string {
 // response field is a list on /dna/data and an object on /dna/intent. Only short
 // numbers are returned: anything else would be upstream text.
 func numericErrorCode(body []byte) string {
+	if len(body) > maxErrorBytes { // see decodeList: a long list needs much memory
+		return ""
+	}
 	type entry struct {
 		ErrorCode json.RawMessage `json:"errorCode"`
 	}
