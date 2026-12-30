@@ -5,6 +5,7 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -391,5 +392,32 @@ func TestRev_HealthCheckLoginsUnbounded(t *testing.T) {
 	}
 	if n := len(cc.Requests(epToken)); n > 5 {
 		t.Errorf("30 health checks: %d logins and %d issue requests", n, len(cc.Requests(epIssues)))
+	}
+}
+func TestRev_RedirectTargetTextReachesUser(t *testing.T) {
+	srv := revServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://"+r.Header.Get("X-Auth-Token")+".example/x")
+		w.WriteHeader(302)
+	})
+	l := secCaptureLogs(t)
+	e := fmt.Sprint(secQuery(context.Background(), NewDatasource(), secPC(1, 1, "u", srv.URL, false, map[string]string{"apiToken": "SECRETTOKEN"}), `{}`).Error)
+	if strings.Contains(e, "SECRETTOKEN") {
+		t.Errorf("user sees the token echoed in Location: %s", e)
+	}
+	if x := l.find("SECRETTOKEN"); x != "" {
+		t.Errorf("log: %s", x)
+	}
+}
+
+func TestRev_EscapedPasswordInDebugExcerpt(t *testing.T) {
+	l := secCaptureLogs(t)
+	srv := revServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, p, _ := r.BasicAuth()
+		w.WriteHeader(500)
+		_ = json.NewEncoder(w).Encode(map[string]string{"password": p})
+	})
+	secQuery(context.Background(), NewDatasource(), secPC(1, 1, "u", srv.URL, false, map[string]string{"username": "svc", "password": `Pa"ss&W0rd`}), `{}`)
+	if x := l.find("W0rd"); x != "" {
+		t.Errorf("password in JSON escaping is not removed: %s", x)
 	}
 }

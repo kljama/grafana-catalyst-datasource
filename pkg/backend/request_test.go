@@ -650,7 +650,7 @@ func TestCheckRedirect(t *testing.T) {
 // http -> https on the same host keeps the token, and the way back is refused.
 func TestRedirect_UpgradeWorksAndErrorNamesHostOnly(t *testing.T) {
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Auth-Token") != "t" {
+		if r.Header.Get("X-Auth-Token") != "tok-1" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -662,15 +662,19 @@ func TestRedirect_UpgradeWorksAndErrorNamesHostOnly(t *testing.T) {
 		http.Redirect(w, r, target+r.URL.RequestURI(), http.StatusMovedPermanently)
 	}))
 	defer plain.Close()
-	pc := secPC(1, 1, "u", plain.URL, true, map[string]string{"apiToken": "t"})
+	pc := secPC(1, 1, "u", plain.URL, true, map[string]string{"apiToken": "tok-1"})
 	if dr := secQuery(context.Background(), NewDatasource(), pc, `{}`); dr.Error != nil || frameRows(dr) != 1 {
 		t.Errorf("upgrade: %d rows, %v", frameRows(dr), dr.Error)
 	}
 
+	l := secCaptureLogs(t)
 	target = "https://other.example/secret-path?token=x"
 	err := queryErr(NewDatasource(), pc, `{}`)
-	if err == nil || !strings.Contains(err.Error(), `redirects to "other.example"`) || strings.Contains(err.Error(), "secret-path") {
+	if err == nil || !strings.Contains(err.Error(), `redirects to another host`) || strings.Contains(err.Error(), "other.example") || strings.Contains(err.Error(), "secret-path") {
 		t.Errorf("other host: %v", err)
+	}
+	if l.find("https://other.example") == "" || l.find("secret-path") != "" {
+		t.Errorf("the log must name the target host and nothing more: %q", l.lines)
 	}
 }
 

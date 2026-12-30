@@ -16,6 +16,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	log "github.com/grafana/grafana-plugin-sdk-go/backend/log"
 
@@ -152,7 +155,8 @@ func transportError(api string, req *http.Request, err error, unsent bool) error
 	msg, showCause := "could not be reached: the connection failed", false
 	switch {
 	case errors.As(err, &redirect):
-		msg, showCause = redirect.Error(), true
+		msg = redirect.Error()
+		log.DefaultLogger.Warn("Redirect was not followed", "api", api, "target", excerpt(redirect.target, requestSecrets(req)...))
 	case errors.Is(err, context.Canceled):
 		msg = "request was cancelled"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
@@ -208,18 +212,38 @@ func requestSecrets(req *http.Request) []string {
 
 // excerpt returns at most maxLogExcerpt characters of s with the secrets removed.
 func excerpt(s string, secrets ...string) string {
-	// Look at the start only. Each removed secret leaves a marker of 9 characters,
-	// so with this window a secret cut in half at its end never gets into the result.
+	// Look at the start only. Each removed secret leaves a marker of 9 characters
+	// and escaping makes a secret up to 7 times longer, so with this window a
+	// secret cut in half at its end never gets into the result.
 	window := 64 << 10
 	for _, secret := range secrets {
-		window = max(window, 32*len(secret))
+		window = max(window, 7*32*len(secret))
 	}
 	s = s[:min(len(s), window)]
-	for _, secret := range secrets {
-		if secret != "" {
-			s = strings.ReplaceAll(s, secret, "[removed]")
+	remove := func() {
+		for _, secret := range secrets {
+			if secret != "" {
+				s = strings.ReplaceAll(s, secret, "[removed]")
+			}
 		}
 	}
+	remove()
+	// A JSON body can contain a secret in many spellings. Undo the escaping, also
+	// of JSON inside JSON, instead of a search for each of them.
+	for range 3 {
+		plain := unescapeJSON(s)
+		if plain == s {
+			break
+		}
+		s = plain
+		remove()
+	}
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) { // one log line
+			return ' '
+		}
+		return r
+	}, s)
 	n := 0
 	for i := range s {
 		if n == maxLogExcerpt {
@@ -228,6 +252,56 @@ func excerpt(s string, secrets ...string) string {
 		n++
 	}
 	return s
+}
+
+// unescapeJSON replaces the escape sequences of JSON strings. Everything else,
+// including invalid sequences, stays as it is.
+func unescapeJSON(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		i := strings.IndexByte(s, '\\')
+		if i < 0 || i+1 == len(s) {
+			break
+		}
+		b.WriteString(s[:i])
+		s = s[i:]
+		n := 2
+		switch s[1] {
+		case '"', '\\', '/':
+			b.WriteByte(s[1])
+		case 'n', 'r', 't', 'b', 'f':
+			b.WriteByte(map[byte]byte{'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'f': '\f'}[s[1]])
+		case 'u':
+			r, ok := hexRune(s)
+			n = 6
+			if utf16.IsSurrogate(r) {
+				low, _ := hexRune(s[min(6, len(s)):])
+				r, n = utf16.DecodeRune(r, low), 12
+				ok = r != utf8.RuneError
+			}
+			if !ok {
+				b.WriteByte('\\')
+				n = 1
+				break
+			}
+			b.WriteRune(r)
+		default:
+			b.WriteByte('\\')
+			n = 1
+		}
+		s = s[n:]
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+// hexRune reads \uXXXX at the start of s.
+func hexRune(s string) (rune, bool) {
+	if len(s) < 6 || s[:2] != `\u` {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s[2:6], 16, 16)
+	return rune(n), err == nil
 }
 
 // numericErrorCode reads the errorCode of a Catalyst Center error body. The

@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -58,13 +57,12 @@ func newHTTPClient(ctx context.Context, ds backend.DataSourceInstanceSettings, s
 	return c, transport, nil
 }
 
-// redirectError reports a redirect that was not followed. The text names the
-// target host only.
-type redirectError struct{ host string }
+// redirectError reports a redirect that was not followed. The target is text of
+// the other side and can carry the token in any encoding, so users only see how it
+// differs. The log names scheme and host.
+type redirectError struct{ msg, target string }
 
-func (e *redirectError) Error() string {
-	return fmt.Sprintf("redirects to %q, which is not followed; enter the final address as the base URL", excerpt(e.host))
-}
+func (e *redirectError) Error() string { return e.msg }
 
 // checkRedirect allows a redirect only within the same scheme, host and port, or
 // from http to https on the same host name (ADR-0006). Go forwards the custom
@@ -72,14 +70,22 @@ func (e *redirectError) Error() string {
 // from https to http.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	from, to := via[len(via)-1].URL, req.URL
-	sameHost := strings.EqualFold(from.Hostname(), to.Hostname())
-	same := sameHost && from.Scheme == to.Scheme && portOf(from) == portOf(to)
-	upgrade := sameHost && from.Scheme == "http" && to.Scheme == "https"
-	if !same && !upgrade {
-		return &redirectError{host: to.Host}
+	refuse := func(what string) error {
+		return &redirectError{
+			msg:    "redirects to " + what + ", which is not followed; enter the final address as the base URL (the Grafana server log names the target)",
+			target: to.Scheme + "://" + to.Host,
+		}
 	}
-	if len(via) >= 5 {
-		return errors.New("too many redirects")
+	upgrade := from.Scheme == "http" && to.Scheme == "https"
+	switch {
+	case !strings.EqualFold(from.Hostname(), to.Hostname()):
+		return refuse("another host")
+	case from.Scheme != to.Scheme && !upgrade:
+		return refuse("another scheme")
+	case portOf(from) != portOf(to) && !upgrade:
+		return refuse("another port")
+	case len(via) >= 5:
+		return &redirectError{msg: "answered with too many redirects", target: to.Scheme + "://" + to.Host}
 	}
 	return nil
 }
