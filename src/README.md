@@ -4,7 +4,7 @@
 
 Query **Cisco Catalyst Center** (formerly DNA Center) assurance data directly from Grafana. This plugin connects to the Catalyst REST API to fetch network health, alerts, and site information, enabling you to build comprehensive monitoring dashboards.
 
-![Screenshot](https://raw.githubusercontent.com/kljama/grafana-catalyst-datasource/feature/endpoint-filter/src/img/screenshot-1.png)
+![Screenshot](https://raw.githubusercontent.com/kljama/grafana-catalyst-datasource/main/src/img/screenshot-1.png)
 
 ---
 
@@ -83,7 +83,7 @@ Use the following functions in the Variable Query Editor to create dynamic filte
 
 ## Troubleshooting
 
-For common issues and solutions, see [TROUBLESHOOTING.md](../TROUBLESHOOTING.md).
+For problems, open an [issue](https://github.com/kljama/grafana-catalyst-datasource/issues). Report vulnerabilities [privately](https://github.com/kljama/grafana-catalyst-datasource/security/advisories/new).
 
 ### Quick Debugging
 
@@ -98,7 +98,7 @@ Then reload Grafana and check browser console for detailed logs.
 
 ## Development
 
-For developers contributing to this plugin, see [DEVELOPER_GUIDE.md](../DEVELOPER_GUIDE.md).
+For developers contributing to this plugin, see [DEVELOPER_GUIDE.md](https://github.com/kljama/grafana-catalyst-datasource/blob/main/DEVELOPER_GUIDE.md).
 
 ### Quick Start
 
@@ -121,10 +121,8 @@ npm run build
 ## Documentation
 
 - **User Guide**: This file (README.md)
-- **Developer Guide**: [DEVELOPER_GUIDE.md](../DEVELOPER_GUIDE.md)
-- **Troubleshooting**: [TROUBLESHOOTING.md](../TROUBLESHOOTING.md)
-- **Enhancement Plan**: [enhance_grafana_datasource.md](../enhance_grafana_datasource.md)
-- **Changelog**: [CHANGELOG.md](../CHANGELOG.md)
+- **Developer Guide**: [DEVELOPER_GUIDE.md](https://github.com/kljama/grafana-catalyst-datasource/blob/main/DEVELOPER_GUIDE.md)
+- **Changelog**: [CHANGELOG.md](https://github.com/kljama/grafana-catalyst-datasource/blob/main/CHANGELOG.md)
 
 ---
 
