@@ -45,7 +45,7 @@ Set up the datasource by providing the following:
 - **Credentials**:
   - **Username/Password**: For token-based authentication.
   - **API Token (Optional)**: Use a pre-issued token to bypass username/password login.
-- **Verify with CA certificate**, **CA certificate**, **TLS server name**: For a certificate from a private CA. The factory certificate of Catalyst Center needs both the CA certificate and the server name, usually `dragonfly-kong-frontend`.
+- **Verify with CA certificate**, **CA certificate**, **TLS server name**: For a certificate from a private CA. The factory certificate of Catalyst Center needs both the CA certificate and the server name, usually `dragonfly-kong-frontend`, because it comes from a private CA and does not contain the address of the appliance. With only one of the two, the check fails.
 - **Skip TLS Verification**: Turns the certificate check off. Anyone on the network path can then read the credentials. Use it for tests only.
 
 Provisioning example:
@@ -78,6 +78,7 @@ Click **Save & test** to confirm connectivity.
 
 - **Site ID**: Filter by site UUID.
 - **Device ID**: Filter by device UUID.
+- **Device IP**: Filter by the IP address of the device.
 - **MAC Address**: Filter by client MAC address.
 - **Priority**: Comma-separated list (e.g., `P1,P2`).
 - **Status**: Comma-separated list (`ACTIVE,RESOLVED,IGNORED`).
