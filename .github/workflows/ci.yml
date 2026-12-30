@@ -51,8 +51,10 @@ jobs:
       - name: No npm package is bundled into module.js
         run: |
           node -e '
-            const { sources } = require("./dist/module.js.map");
-            const bad = sources.filter((s) => s.includes("/node_modules/") && !s.endsWith("/grafana-public-path.js"));
+            // Not require(): Node reads a .map file as JavaScript.
+            const { sources } = JSON.parse(require("fs").readFileSync("dist/module.js.map", "utf8"));
+            // grafana-public-path.js is a virtual module of the webpack config, not a package.
+            const bad = sources.filter((s) => s.includes("/node_modules/") && !s.endsWith("/./node_modules/grafana-public-path.js"));
             if (bad.length) { console.error("Bundled packages, check npm audit for them:", bad); process.exit(1); }
           '
 
