@@ -283,6 +283,7 @@ Token acquisition and caching:
 - Multiple token expiry detection methods
 - One token source per datasource instance, one shared login for concurrent callers
 - A failed login is not repeated for 30 seconds
+- A 401 of one API blocks only this API (ADR-0007)
 - Fallback TTL when expiry not provided
 
 #### Models (`pkg/backend/model.go`)
@@ -313,7 +314,7 @@ Used for template variables and health checks:
 GET /resources/issues?limit=25&offset=1&startTime=<ms>&endTime=<ms>
 ```
 
-Returns the API response of one page. Only these four parameters are used (ADR-0009). `GET /resources/sites` returns the cached site list.
+Returns one page of issues as `{"response": [...]}`. Only these four parameters are used (ADR-0009). `GET /resources/sites` returns the cached site list.
 
 ---
 

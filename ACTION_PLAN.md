@@ -341,7 +341,7 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 
 - [ ] Use `DefaultIssueLimit = 100` in the backend and frontend. Clamp the backend hard limit to 1..1000.
 - [ ] Limit input: an empty field means the default; never store `NaN`.
-- [ ] Backend: drop blank site IDs. If none of the given site names resolve, return the error "site 'X' not found".
+- [x] Backend: drop blank site IDs. If a given site name does not resolve, return the error "site 'X' not found" (stricter than planned: one bad name is enough).
 
 **Done when:** unit tests pass for `limit` absent, `null`, `NaN` and 5000; for `siteId: ['a','']`; and for an unknown site name.
 

@@ -99,7 +99,7 @@ What happens next (handled by `.github/workflows/release.yml`):
 - The workflow reads the tag (`v1.0.5 → 1.0.5`) and injects it at build time.
 - Runs `npm ci --ignore-scripts`, all tests, `govulncheck` and `npm run build` to produce `dist/` (including transformed `dist/plugin.json`).
 - Builds the backend with `go run github.com/magefile/mage -v BuildAll` (currently **linux/amd64** only).
-- Zips the plugin (`<plugin-id>-<version>.zip`) and **auto-creates a GitHub Release** for the tag with the ZIP, `.sha256` and `.sha1`.
+- Zips the plugin (`<plugin-id>-<version>.zip`) and **auto-creates a GitHub Release** for the tag with the ZIP, `.sha256` and `.sha1`. A tag with a suffix, such as `v1.4.0-rc.1`, becomes a prerelease.
 - Signs a build provenance attestation. Check a download with `gh attestation verify <zip> --repo kljama/grafana-catalyst-datasource`.
 
 > Note: Local scripts are **not used** in the CI path.

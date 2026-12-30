@@ -66,11 +66,13 @@ datasources:
       tlsCACert: $CATALYST_CA
 ```
 
+The names are case-sensitive, and `true` and `false` must be written without quotes.
+
 Use a Catalyst Center account with read-only rights. Everyone who can query the data source sees what this account sees.
 
 Click **Save & test** to confirm connectivity.
 
-Grafana caches data source settings for up to 5 seconds. If you edit a data source that is in use, wait 5 seconds and click **Save & test** again: the first test can still check the old address. When you change the address and the password together, the new password can reach the old address during this time. To avoid that, create a new data source for the new address.
+Grafana caches data source settings for up to 5 seconds. If you edit a data source that is in use, wait 5 seconds and click **Save & test** again: the first test can still check the old address. If you changed the password in Catalyst Center only, wait 10 seconds after the last test, because tests share one login. When you change the address and the password together, the new password can reach the old address during this time. To avoid that, create a new data source for the new address.
 
 ---
 
@@ -119,7 +121,13 @@ localStorage.setItem('catalyst_log_level', 'DEBUG');
 
 Then reload Grafana and check browser console for detailed logs.
 
-Error messages show the API name, the HTTP status and the numeric error code of Catalyst Center. To see an excerpt of the answer, set the Grafana log level to `debug`. The time range of an issues query can be at most 180 days.
+Error messages show the API name, the HTTP status and the numeric error code of Catalyst Center. To see an excerpt of the answer, set the Grafana log level to `debug`. The target of a refused redirect is in the Grafana server log. Grafana's "Download diagnostics" contains no requests of this plugin, because they carry the service token. The time range of an issues query can be at most 180 days.
+
+Common messages:
+
+- **site 'X' not found**: The query filters by a site name that Catalyst Center does not have, or by a dashboard variable without a value.
+- **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.
+- **the data source setting jsonData.… must be …**: A provisioned setting has the wrong type, for example `"true"` in quotes.
 
 ---
 
