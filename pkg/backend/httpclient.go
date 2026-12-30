@@ -34,6 +34,19 @@ func newHTTPClient(ctx context.Context, ds backend.DataSourceInstanceSettings, s
 	// editor and would send further credentials with each request.
 	opts.BasicAuth = nil
 	opts.Header = nil
+	// The SDK's defaults without BasicAuthenticationMiddleware and
+	// CustomHeadersMiddleware (not used, see above) and without
+	// ContextualMiddleware. The latter lets the SDK add to a request whatever the
+	// incoming Grafana request asks for. With the header X-Grafana-HAR-Capture
+	// that is a recorder, which returns the service token, the answer of the token
+	// API and all upstream text to the caller (ADR-0008).
+	opts.Middlewares = []httpclient.Middleware{
+		httpclient.TracingMiddleware(nil),
+		httpclient.DataSourceMetricsMiddleware(),
+		httpclient.UserAgentMiddleware(),
+		httpclient.ErrorSourceMiddleware(),
+		httpclient.ResponseLimitMiddleware(0),
+	}
 
 	var transport *http.Transport
 	opts.ConfigureTransport = func(_ httpclient.Options, t *http.Transport) { transport = t }
