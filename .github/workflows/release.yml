@@ -5,96 +5,141 @@ on:
     tags:
       - 'v*' # e.g., v1.0.6
 
-permissions: read-all
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
-    permissions:
-      contents: write
+  # Runs npm and Go code of third parties: read-only token, no OIDC.
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
+    outputs:
+      archive: ${{ steps.package.outputs.archive }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Setup Go (version from go.mod)
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Set version from Git tag (package.json + optional plugin.json)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
+      - name: Tag is a version and its commit is on main
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          echo "Using tag version: $VERSION"
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Tag is not vX.Y.Z"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Tagged commit is not on main"; exit 1; }
 
-          npm version --no-git-tag-version "$VERSION"
+      - name: Setup Node.js (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false # no cache in a release build (cache poisoning)
 
-          if [ -f plugin.json ]; then
-            sudo apt-get update -y && sudo apt-get install -y jq
-            jq --arg v "$VERSION" '.info.version=$v' plugin.json > plugin.json.tmp && mv plugin.json.tmp plugin.json
-          else
-            echo "plugin.json not found in repo root; relying on webpack substitution."
-          fi
+      - name: Setup Go (toolchain from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # no cache in a release build (cache poisoning)
+
+      - name: Set version from Git tag
+        run: npm version --no-git-tag-version --allow-same-version "${GITHUB_REF_NAME#v}"
 
       - name: Install frontend deps
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify dependencies
+        run: |
+          npm audit signatures
+          go mod verify
 
       - name: Test frontend
-        run: npm run test:ci
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run test:ci
 
       - name: Test backend
         run: |
           go vet ./...
-          go test ./...
+          go test -race ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
-      - name: Build frontend (creates dist/ and dist/plugin.json)
+      - name: Build frontend
         run: npm run build
 
-      - name: Build backend binaries (Mage BuildAll via go run)
+      - name: Build backend
         run: go run github.com/magefile/mage -v BuildAll
 
-      - name: Verify dist/ and extract plugin id
-        id: meta
-        run: |
-          set -euo pipefail
-          sudo apt-get update -y && sudo apt-get install -y jq
-          test -f dist/plugin.json || { echo "dist/plugin.json missing"; ls -la dist || true; exit 1; }
-          cat dist/plugin.json
-          PLUGIN_ID=$(jq -r .id dist/plugin.json)
-          VERSION=$(jq -r .info.version dist/plugin.json)
-          echo "plugin-id=${PLUGIN_ID}" >> $GITHUB_OUTPUT
-          echo "plugin-version=${VERSION}" >> $GITHUB_OUTPUT
-        shell: bash
-
       - name: Package zip
+        id: package
         run: |
           set -euo pipefail
-          PLUGIN_ID="${{ steps.meta.outputs.plugin-id }}"
-          VERSION="${{ steps.meta.outputs.plugin-version }}"
-          echo "Packaging ${PLUGIN_ID}-${VERSION}.zip"
-          mv dist "$PLUGIN_ID"
-          zip -r "${PLUGIN_ID}-${VERSION}.zip" "$PLUGIN_ID"
-          sha1sum "${PLUGIN_ID}-${VERSION}.zip" | cut -f1 -d' ' > "${PLUGIN_ID}-${VERSION}.zip.sha1"
+          PLUGIN_ID=$(jq -er .id dist/plugin.json)
+          VERSION=$(jq -er .info.version dist/plugin.json)
+          [ "v$VERSION" = "$GITHUB_REF_NAME" ] || { echo "::error::plugin.json says $VERSION"; exit 1; }
+          ARCHIVE="$PLUGIN_ID-$VERSION.zip"
 
-      - name: Create GitHub Release and upload assets
-        uses: softprops/action-gh-release@v2
+          # Only known files may ship.
+          ALLOWED="^\./(plugin\.json|module\.js(\.map)?|README\.md|CHANGELOG\.md|LICENSE(\.txt)?|img/[^/]+\.(svg|png)|go_plugin_build_manifest|${PLUGIN_ID}_[a-z]+_[a-z0-9]+(\.exe)?)$"
+          UNEXPECTED=$(cd dist && find . -type f | grep -vE "$ALLOWED" || true)
+          [ -z "$UNEXPECTED" ] || { echo "::error::Unexpected files in dist: $UNEXPECTED"; exit 1; }
+
+          # Fixed order and times: the same dist/ gives the same zip.
+          mv dist "$PLUGIN_ID"
+          find "$PLUGIN_ID" -exec touch -h -d "@$(git log -1 --format=%ct)" {} +
+          find "$PLUGIN_ID" | LC_ALL=C sort | TZ=UTC zip -X -q "$ARCHIVE" -@
+
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          sha1sum "$ARCHIVE" | cut -f1 -d' ' > "$ARCHIVE.sha1" # the Grafana catalog form asks for it
+          cat "$ARCHIVE.sha256"
+          echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          draft: false   # set to 'true' to create a draft instead
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          body: "Automated build for ${{ github.ref_name }}"
-          files: |
-            ${{ steps.meta.outputs.plugin-id }}-${{ steps.meta.outputs.plugin-version }}.zip
-            ${{ steps.meta.outputs.plugin-id }}-${{ steps.meta.outputs.plugin-version }}.zip.sha1
+          name: release
+          path: ${{ steps.package.outputs.archive }}*
+          if-no-files-found: error
+          retention-days: 5
+
+  # Runs no project code: the only job with write access.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # Sigstore certificate for the attestation
+      attestations: write # store the attestation
+      artifact-metadata: write # storage record of the attestation
+    env:
+      ARCHIVE: ${{ needs.build.outputs.archive }}
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+
+      - name: Check SHA-256
+        run: sha256sum --check --strict "$ARCHIVE.sha256"
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ needs.build.outputs.archive }}
+
+      - name: Create GitHub release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Automated build for $GITHUB_REF_NAME. Verify the download:"
+            echo
+            echo "    sha256sum --check $ARCHIVE.sha256"
+            echo "    gh attestation verify $ARCHIVE --repo $GITHUB_REPOSITORY"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md \
+            "$ARCHIVE" "$ARCHIVE.sha256" "$ARCHIVE.sha1"

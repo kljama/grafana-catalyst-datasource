@@ -1,0 +1,91 @@
+# From the @grafana/create-plugin 10.2.2 template; changes are explained in the comments.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Wait 5 days before updating to help circumvent supply chain attacks
+    cooldown:
+      default-days: 5
+      # Exclude plugin-e2e to prevent false positives with canary e2e tests
+      exclude:
+        - "@grafana/plugin-e2e"
+    # Majors of the Grafana packages follow the supported Grafana version and are raised by
+    # hand. On 2026-12-30 npm tags @grafana/ui 100.0.0 as "latest", next to 13.4.1.
+    ignore:
+      - dependency-name: "@grafana/data"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@grafana/runtime"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@grafana/ui"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@grafana/schema"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@grafana/i18n"
+        update-types: ["version-update:semver-major"]
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      unit-test:
+        patterns:
+          - "@testing-library/*"
+          - "jest*"
+          - "@types/jest"
+      eslint:
+        patterns:
+          - "@grafana/eslint-config"
+          - "eslint*"
+          - "@typescript-eslint/*"
+          - "@stylistic/*"
+      grafana:
+        patterns:
+          - "@grafana/*"
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "chore(ci)"
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 5
+    # The template allows only the plugin SDK. Indirect modules are included here because
+    # the newest SDK can still select a vulnerable one (v0.303.3 selects x/net v0.63.0).
+    allow:
+      - dependency-type: "all"
+    groups:
+      go:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
