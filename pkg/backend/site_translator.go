@@ -138,14 +138,14 @@ func (st *SiteTranslator) GetSiteName(ctx context.Context, id string) (string, e
 // GetSiteID resolves a site name to its ID using the cache (case-insensitive).
 func (st *SiteTranslator) GetSiteID(ctx context.Context, name string) (string, error) {
 	if err := st.EnsureCache(ctx); err != nil {
-		return "", err
+		return "", fmt.Errorf("site '%s' could not be looked up: %w", name, err)
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	if id, ok := st.nameToID[strings.ToLower(name)]; ok {
 		return id, nil
 	}
-	return "", fmt.Errorf("site with name '%s' not found in cache", name)
+	return "", fmt.Errorf("site '%s' not found", name)
 }
 
 // GetAllSites returns a copy of all sites from the cache.

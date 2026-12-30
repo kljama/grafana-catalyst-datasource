@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -91,14 +92,15 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 	qm.TimeRange = q.TimeRange
 	qm.normalize()
 
-	// If site IDs are not provided, but site names are, resolve them.
-	// This handles cases where the user might manually enter a site name.
+	// Site names without IDs come from variables and hand-written queries. A name
+	// that cannot be resolved must not drop the filter: the result would show all
+	// sites.
+	unresolved := map[string]error{}
 	if len(qm.SiteID) == 0 {
 		for _, name := range qm.SiteName {
 			id, err := i.sites.GetSiteID(ctx, name)
 			if err != nil {
-				// Continue, so one bad name doesn't fail the whole query.
-				log.DefaultLogger.Warn("Failed to resolve a site name", "refId", q.RefID, "err", err)
+				unresolved[name] = err
 				continue
 			}
 			qm.SiteID = append(qm.SiteID, id)
@@ -108,8 +110,8 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 	var frame *data.Frame
 	var err error
 	if strings.TrimSpace(qm.QueryType) == "siteHealth" {
-		frame, err = i.querySiteHealth(ctx, &qm, q.RefID)
-	} else {
+		frame, err = i.querySiteHealth(ctx, &qm, q.RefID, unresolved)
+	} else if err = firstUnresolved(qm.SiteName, unresolved); err == nil {
 		frame, err = i.queryIssues(ctx, &qm, q.RefID)
 	}
 	if err != nil {
@@ -117,6 +119,16 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 	}
 	addNotices(frame, qm.notices)
 	return backend.DataResponse{Frames: data.Frames{frame}}
+}
+
+// firstUnresolved returns the error of the first name that has one.
+func firstUnresolved(names []string, unresolved map[string]error) error {
+	for _, name := range names {
+		if err := unresolved[name]; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // queryIssues handles the assurance issues query type (the default).
@@ -157,7 +169,9 @@ func addNotices(frame *data.Frame, notices []string) {
 }
 
 // querySiteHealth handles the specific logic for the 'siteHealth' query type.
-func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID string) (*data.Frame, error) {
+// unresolved are the site names that are not in the site list. The rows carry
+// names and hierarchies themselves, so such a name is an error only if no row has it.
+func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID string, unresolved map[string]error) (*data.Frame, error) {
 	// When siteType is not specified, Catalyst Center API defaults to AREA only.
 	// To ensure both areas and buildings (like child buildings under a city/area) are retrieved,
 	// we fetch both AREA and BUILDING.
@@ -197,6 +211,14 @@ func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID 
 	}
 	if failed == len(siteTypes) {
 		return nil, firstErr
+	}
+	for name := range unresolved {
+		if slices.ContainsFunc(all, func(row map[string]any) bool { return siteMatchesQuery(row, nil, []string{name}) }) {
+			delete(unresolved, name)
+		}
+	}
+	if err := firstUnresolved(qm.SiteName, unresolved); err != nil {
+		return nil, err
 	}
 
 	// Filter data based on user selections: siteId, siteName, parentSiteId, parentSiteName
