@@ -89,6 +89,10 @@ jobs:
 
           # Fixed order and times: the same dist/ gives the same zip.
           mv dist "$PLUGIN_ID"
+          # Fixed modes: the umask of the build must not end up in the zip.
+          find "$PLUGIN_ID" -type d -exec chmod 755 {} +
+          find "$PLUGIN_ID" -type f -exec chmod 644 {} +
+          chmod 755 "$PLUGIN_ID/${PLUGIN_ID}_"*
           find "$PLUGIN_ID" -exec touch -h -d "@$(git log -1 --format=%ct)" {} +
           find "$PLUGIN_ID" | LC_ALL=C sort | TZ=UTC zip -X -q "$ARCHIVE" -@
 

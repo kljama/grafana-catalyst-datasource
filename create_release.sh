@@ -28,5 +28,9 @@ go run github.com/magefile/mage -v BuildAll
 
 mkdir "$STAGE/zip"
 cp -R dist "$STAGE/zip/${PLUGIN_ID}"
+# Fixed modes, as in release.yml: the umask of the build must not end up in the zip.
+find "$STAGE/zip/${PLUGIN_ID}" -type d -exec chmod 755 {} +
+find "$STAGE/zip/${PLUGIN_ID}" -type f -exec chmod 644 {} +
+chmod 755 "$STAGE/zip/${PLUGIN_ID}/${PLUGIN_ID}_"*
 (cd "$STAGE/zip" && zip -q -r -X "$OLDPWD/${ZIPNAME}" "${PLUGIN_ID}")
 sha256sum "${ZIPNAME}"
