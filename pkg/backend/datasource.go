@@ -117,8 +117,31 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 	if err != nil {
 		return errorResponse(err)
 	}
+	if frameSize(frame) > maxFrameBytes {
+		return errorResponse(errResultTooLarge)
+	}
 	addNotices(frame, qm.notices)
 	return backend.DataResponse{Frames: data.Frames{frame}}
+}
+
+var errResultTooLarge = errors.New("the result is too large; use filters or select fewer metrics")
+
+// frameSize estimates the size of a frame as JSON. The rows are limited already,
+// but one text can fill many columns: metric names match in any case.
+func frameSize(frame *data.Frame) int {
+	size := 0
+	for _, f := range frame.Fields {
+		size += jsonSize(f.Name) + cellBytes*f.Len()
+		for i := range f.Len() {
+			switch v, _ := f.ConcreteAt(i); v := v.(type) {
+			case string:
+				size += jsonSize(v)
+			case float64:
+				size += 24 - cellBytes // longest number
+			}
+		}
+	}
+	return size
 }
 
 // firstUnresolved returns the error of the first name that has one.
@@ -182,12 +205,12 @@ func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID 
 
 	var all []map[string]any
 	var firstErr error
-	failed := 0
+	failed, used := 0, 0
 	seen := make(map[string]struct{})
 	for _, siteType := range siteTypes {
 		q := *qm
 		q.SiteType = siteType
-		sites, incomplete, err := i.client.FetchAllSiteHealth(ctx, q)
+		sites, incomplete, err := i.client.FetchAllSiteHealth(ctx, q, &used)
 		if err != nil {
 			failed++
 			if firstErr == nil {
@@ -222,7 +245,7 @@ func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID 
 	}
 
 	// Filter data based on user selections: siteId, siteName, parentSiteId, parentSiteName
-	return SiteHealthResponseToDataFrame(filterSiteHealthData(all, *qm), refID, qm.Metrics), nil
+	return SiteHealthResponseToDataFrame(filterSiteHealthData(all, *qm), refID, qm.Metrics)
 }
 
 // ---- CheckHealth ----

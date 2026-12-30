@@ -49,6 +49,10 @@ type pageQuery[T any] struct {
 	params    func(limit, offset int) url.Values
 	decode    itemDecoder[T]
 	key       func(T) string // identifies an item; "" if it has no identity
+	// maxMemory limits the estimated memory of the items, including what the query
+	// holds already (used). A successful read adds its items to used.
+	maxMemory int
+	used      *int
 }
 
 // fetchPages reads a paged list (offset from 1). incomplete reports that the
@@ -57,7 +61,12 @@ type pageQuery[T any] struct {
 func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []T, incomplete bool, err error) {
 	seenItems := map[string]struct{}{}
 	seenPages := map[[sha256.Size]byte]struct{}{}
-	offset, size, total := 1, 0, 0
+	offset, size, total := 1, 0, *q.used
+	defer func() {
+		if err == nil {
+			*q.used = total
+		}
+	}()
 	for n := 0; n < q.maxPages; n++ {
 		limit := q.pageSizes[size]
 		if q.maxItems > 0 {
@@ -77,7 +86,7 @@ func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []
 		if err != nil {
 			return nil, false, err
 		}
-		if total += p.memory; total > maxListBytes {
+		if total += p.memory; total > q.maxMemory {
 			return nil, false, tooLargeError(q.api)
 		}
 
@@ -263,22 +272,67 @@ func (s *scalar) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, &s.value)
 }
 
-// decodeFields decodes an issue or a site health row.
-func decodeFields(raw []byte) (map[string]any, int, error) {
-	var fields map[string]scalar
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, 0, err
+// fieldDecoder decodes the issues or site health rows of one list. All rows have
+// the same field names, so each name is stored once.
+func fieldDecoder() itemDecoder[map[string]any] {
+	names := map[string]string{}
+	return func(raw []byte) (map[string]any, int, error) {
+		var fields map[string]scalar
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, 0, err
+		}
+		m := make(map[string]any, len(fields))
+		memory := mapMemory(len(fields))
+		for name, s := range fields {
+			stored, ok := names[name]
+			if !ok {
+				stored, names[name] = name, name
+				memory += 64 + len(name)
+			}
+			m[stored] = s.value
+			switch v := s.value.(type) {
+			case string:
+				memory += 24 + len(v)
+			case float64:
+				memory += 8
+			}
+		}
+		return m, memory, nil
 	}
-	m := make(map[string]any, len(fields))
-	for name, s := range fields {
-		m[name] = s.value
+}
+
+// mapMemory estimates the memory of a map[string]any with n entries. A slot needs
+// 33 bytes, their number is a power of two, and at most 7 of 8 are in use.
+func mapMemory(n int) int {
+	slots := 8
+	for slots*7 < n*8 {
+		slots *= 2
 	}
-	return m, len(raw) + len(fields)*fieldMemory, nil
+	return 48 + slots*33
 }
 
 func decodeSite(raw []byte) (s Site, memory int, err error) {
 	err = json.Unmarshal(raw, &s)
-	return s, len(raw), err
+	memory = siteMemory
+	for _, text := range []string{s.ID, s.Name, s.ParentID, s.NameHierarchy, s.Type, s.SiteHierarchyID} {
+		memory += jsonSize(text)
+	}
+	return s, memory, err
+}
+
+// jsonSize estimates the size of a text in a JSON answer. Go writes control
+// characters and <, > and & with 6 bytes.
+func jsonSize(s string) int {
+	n := len(s) + 3 // quotes and comma
+	for _, c := range []byte(s) {
+		switch {
+		case c < 0x20 || c == '<' || c == '>' || c == '&':
+			n += 5
+		case c == '"' || c == '\\':
+			n++
+		}
+	}
+	return n
 }
 
 // copyRaw keeps the element as it is.
@@ -308,8 +362,10 @@ func (c *Client) FetchAllIssues(ctx context.Context, qm QueryModel, limit int) (
 		params: func(limit, offset int) url.Values {
 			return buildAssuranceParamsFromQuery(qm, from, to, limit, offset)
 		},
-		decode: decodeFields,
-		key:    func(it map[string]any) string { return getMapStr(it, "issueId") },
+		decode:    fieldDecoder(),
+		key:       func(it map[string]any) string { return getMapStr(it, "issueId") },
+		maxMemory: maxRowBytes,
+		used:      new(int),
 	})
 	return issues, incomplete, explainIssuesError(err, from, to)
 }
@@ -326,7 +382,8 @@ func explainIssuesError(err error, fromMs, toMs int64) error {
 }
 
 // FetchAllSiteHealth retrieves all site health data from the API, handling pagination.
-func (c *Client) FetchAllSiteHealth(ctx context.Context, qm QueryModel) (sites []map[string]any, incomplete bool, err error) {
+// used is the memory of the rows that the query holds already (see pageQuery).
+func (c *Client) FetchAllSiteHealth(ctx context.Context, qm QueryModel, used *int) (sites []map[string]any, incomplete bool, err error) {
 	endpoint, err := SiteHealthURL(c.settings.BaseURL)
 	if err != nil {
 		return nil, false, err
@@ -339,11 +396,13 @@ func (c *Client) FetchAllSiteHealth(ctx context.Context, qm QueryModel) (sites [
 		params: func(limit, offset int) url.Values {
 			return buildSiteHealthParamsFromQuery(qm, qm.TimeRange.To.UnixMilli(), limit, offset)
 		},
-		decode: decodeFields,
+		decode: fieldDecoder(),
 		// The aggregate row "All Sites" has no ID.
 		key: func(it map[string]any) string {
 			return firstNonEmpty(getMapStr(it, "siteId"), getMapStr(it, "siteName"))
 		},
+		maxMemory: maxRowBytes,
+		used:      used,
 	})
 }
 
@@ -363,5 +422,7 @@ func (c *Client) fetchSites(ctx context.Context) (sites []Site, incomplete bool,
 		params:    pagingParams,
 		decode:    decodeSite,
 		key:       func(s Site) string { return s.ID },
+		maxMemory: maxSiteListBytes,
+		used:      new(int),
 	})
 }

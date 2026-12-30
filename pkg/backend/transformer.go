@@ -157,14 +157,14 @@ func SiteHealthResponseToDataFrame(
 	allSiteHealthData []map[string]any,
 	refID string,
 	selectedMetrics []string,
-) *data.Frame {
+) (*data.Frame, error) {
 	// Handle empty data case
 	if len(allSiteHealthData) == 0 {
 		frame := data.NewFrame(refID)
 		frame.SetMeta(&data.FrameMeta{
 			Notices: []data.Notice{{Severity: data.NoticeSeverityInfo, Text: "No site health data found for the selected filters."}},
 		})
-		return frame
+		return frame, nil
 	}
 
 	frame := data.NewFrame(refID)
@@ -206,6 +206,11 @@ func SiteHealthResponseToDataFrame(
 			addNotices(frame, []string{fmt.Sprintf("Showing the first %d of %d metrics. Select metrics in the query.", maxMetrics, len(metricsToAdd))})
 			metricsToAdd = metricsToAdd[:maxMetrics]
 		}
+	}
+
+	// Do not build a frame that is too large to be sent.
+	if len(allSiteHealthData)*len(metricsToAdd)*cellBytes > maxFrameBytes {
+		return nil, errResultTooLarge
 	}
 
 	// Helper to determine field type by inspecting all data items
@@ -251,7 +256,10 @@ func SiteHealthResponseToDataFrame(
 
 			switch field.Type() {
 			case data.FieldTypeNullableString:
-				strVal := fmt.Sprintf("%v", value)
+				strVal, ok := value.(string) // no copy of the text
+				if !ok {
+					strVal = fmt.Sprintf("%v", value)
+				}
 				field.Append(&strVal)
 			case data.FieldTypeNullableFloat64:
 				if f, ok := toFloat(value); ok {
@@ -278,5 +286,5 @@ func SiteHealthResponseToDataFrame(
 		}
 	}
 
-	return frame
+	return frame, nil
 }

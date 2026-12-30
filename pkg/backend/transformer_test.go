@@ -7,7 +7,7 @@ import (
 )
 
 func TestSiteHealthResponseToDataFrame_Empty(t *testing.T) {
-	frame := SiteHealthResponseToDataFrame([]map[string]any{}, "A", []string{"clientCount"})
+	frame, _ := SiteHealthResponseToDataFrame([]map[string]any{}, "A", []string{"clientCount"})
 	if frame == nil {
 		t.Fatal("expected non-nil frame")
 	}
@@ -46,7 +46,7 @@ func TestSiteHealthResponseToDataFrame_WithSelectedMetrics(t *testing.T) {
 		"totalNumberOfActiveWirelessClients",
 	}
 
-	frame := SiteHealthResponseToDataFrame(dataRows, "A", selected)
+	frame, _ := SiteHealthResponseToDataFrame(dataRows, "A", selected)
 	if frame == nil {
 		t.Fatal("expected non-nil frame")
 	}
@@ -126,7 +126,7 @@ func TestSiteHealthResponseToDataFrame_AutoMetricDiscovery(t *testing.T) {
 	}
 
 	// Empty selected metrics -> should discover clientCount and healthScore
-	frame := SiteHealthResponseToDataFrame(dataRows, "B", nil)
+	frame, _ := SiteHealthResponseToDataFrame(dataRows, "B", nil)
 	if frame == nil {
 		t.Fatal("expected non-nil frame")
 	}
@@ -172,7 +172,7 @@ func TestSiteHealthResponseToDataFrame_MetricAliases(t *testing.T) {
 		"totalNumberOfActiveWirelessClients",
 	}
 
-	frame := SiteHealthResponseToDataFrame(dataRows, "A", selected)
+	frame, _ := SiteHealthResponseToDataFrame(dataRows, "A", selected)
 	if frame == nil {
 		t.Fatal("expected non-nil frame")
 	}

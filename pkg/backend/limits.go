@@ -17,11 +17,16 @@ const (
 	maxMetrics        = 200 // selected metrics or discovered columns of a site health query
 	maxFieldLength    = 512 // bytes of one filter value
 
-	// The largest real page is 500 sites or 25 issues, which is well below 1 MiB.
-	maxBodyBytes          = 8 << 20  // one answer, after decompression
-	maxItemBytes          = 1 << 20  // one element of a list
-	maxListBytes          = 64 << 20 // all pages of one list in memory, estimated
-	fieldMemory           = 64       // memory of one decoded field besides its text
+	// Sizes. ADR-0007 compares them with real answers: a page needs less than 0.5 MiB,
+	// and the largest appliance supports 10,000 sites.
+	maxBodyBytes     = 2 << 20   // one answer, after decompression
+	maxItemBytes     = 256 << 10 // one element of a list
+	maxRowBytes      = 48 << 20  // all issues or site health rows of one query in memory, estimated
+	maxSiteListBytes = 24 << 20  // the site list in memory, estimated
+	siteMemory       = 512       // memory of one site besides its texts
+	maxFrameBytes    = 24 << 20  // the result of one query as JSON, estimated
+	cellBytes        = 12        // one empty cell of it; also covers its memory
+
 	maxErrorBytes         = 64 << 10 // error body that is searched for an errorCode
 	maxListPages          = 200      // site list and site health
 	maxConcurrentRequests = 5        // per data source

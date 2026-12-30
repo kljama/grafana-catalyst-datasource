@@ -153,7 +153,7 @@ func TestSec_R2_ManyFields(t *testing.T) {
 
 func TestDecodeList_StopsAtTheLimitAndRejectsOtherElements(t *testing.T) {
 	list := func(body string, limit int) (int, error) {
-		p, err := decodeList(apiIssues, &response{body: []byte(body)}, limit, decodeFields)
+		p, err := decodeList(apiIssues, &response{body: []byte(body)}, limit, fieldDecoder())
 		return len(p.items), err
 	}
 	// The rest after the needed elements is not read, so it is not checked either.
@@ -169,7 +169,7 @@ func TestDecodeList_StopsAtTheLimitAndRejectsOtherElements(t *testing.T) {
 		t.Errorf("huge element: %v", err)
 	}
 	// Lists and objects inside an element have no column. The name stays.
-	p, err := decodeList(apiSiteHealth, &response{body: []byte(`[{"s":"x","n":1.5,"b":true,"z":null,"l":[1],"o":{"a":1}}]`)}, 10, decodeFields)
+	p, err := decodeList(apiSiteHealth, &response{body: []byte(`[{"s":"x","n":1.5,"b":true,"z":null,"l":[1],"o":{"a":1}}]`)}, 10, fieldDecoder())
 	if err != nil || fmt.Sprint(p.items) != `[map[b:true l:<nil> n:1.5 o:<nil> s:x z:<nil>]]` {
 		t.Errorf("fields: %v, %v", p.items, err)
 	}

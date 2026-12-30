@@ -214,7 +214,7 @@ func TestDecodeList(t *testing.T) {
 		`"text"`:                                 -1,
 		`{"response":[{"issueId":"1"}`:           -1,
 	} {
-		list, err := decodeList(apiIssues, &response{status: 200, body: []byte(body)}, 10, decodeFields)
+		list, err := decodeList(apiIssues, &response{status: 200, body: []byte(body)}, 10, fieldDecoder())
 		if (want < 0) != (err != nil) || want >= 0 && len(list.items) != want {
 			t.Errorf("%q: %d items, %v; want %d", body, len(list.items), err, want)
 		}

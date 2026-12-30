@@ -12,9 +12,11 @@ Status: accepted (2026-12-30)
 | Sites, site names per query | 50 after removing duplicates | error |
 | Metrics per site health query | 200 | error; notice for discovered columns |
 | Length of a filter value | 512 bytes | error |
-| One answer | 8 MiB after decompression | error |
-| One element of a list | 1 MiB | error |
-| All pages of one list | 64 MiB in memory, estimated | error |
+| One answer | 2 MiB after decompression | error |
+| One element of a list | 256 KiB | error |
+| All rows of one query, also if it reads two lists | 48 MiB in memory, estimated | error; notice if one of the two lists fits |
+| Site list | 24 MiB in memory, estimated | error |
+| Result of one query | 24 MiB as JSON, estimated | error |
 | Pages of the site list and of site health | 200 | list is cut; notice or warning |
 | Repeated page | – | reading stops; notice or warning |
 | Concurrent requests per datasource | 5, a login does not count | wait |
@@ -25,7 +27,15 @@ Status: accepted (2026-12-30)
 | Login of the health check | once in 10 s | the last good login counts |
 | 429 | one retry if `Retry-After` is at most 10 s | error |
 
-**Memory.** A limit on the size of an answer does not limit memory: a gzip answer of 64 KB with `[0,0,...]` or `[{},{},...]` needed 5 GB when it was decoded as a whole. List elements are therefore decoded one by one, and reading stops at the requested number. An element that is not an object is an error. Lists and objects inside an element are not kept, because no column shows them. The largest real answers (500 sites, 25 issues) are well below 1 MiB, so 8 MiB leaves room, and it bounds what five parallel requests can hold. The tests require a peak heap below 200 MiB per request; the highest measured value is about 160 MiB, for rows with thousands of fields.
+**Memory.** A limit on the size of an answer does not limit memory: a gzip answer of 64 KB with `[0,0,...]` or `[{},{},...]` needed 5 GB when it was decoded as a whole. List elements are therefore decoded one by one, and reading stops at the requested number. An element that is not an object is an error. Lists and objects inside an element are not kept, because no column shows them.
+
+**Why these sizes.** Changed on 2026-12-30 after the final review: a site health query without a site type reads two lists, and each could need 64 MiB. With the JSON encoding of the result, one query needed up to 348 MiB.
+
+- *One answer:* a site health row of the lab system has 53 fields and 1.6 KB, so a page of 50 rows has about 80 KB. A site with an 11-level hierarchy has about 0.7 KB, so a page of 500 sites has about 350 KB. 2 MiB is more than five times that. The lab has no issues, so their size is not measured: 2 MiB allow 80 KB for each of 25 issues.
+- *All rows:* the largest appliance supports 10,000 site elements ([data sheet](https://www.cisco.com/c/en/us/products/collateral/cloud-systems-management/dna-center/catalyst-center-3-1-6-ds.html)). 10,000 rows with 53 fields need about 30 MiB. Field names are stored once per list, not once per row.
+- *Result:* the result of these 10,000 rows has about 6 MiB. The limit also stops a query that shows one long text in 200 columns, because metric names match in any case.
+
+The tests require a peak heap below 200 MiB for one query, including the JSON encoding. The highest measured value is about 120 MiB. A test with 10,000 sites makes sure that the largest supported system fits. The limits count per query: queries that run at the same time add up.
 
 **Repeated pages.** A page repeats if none of its items with an ID is new, or if it equals an earlier page. The second rule covers rows without an ID.
 

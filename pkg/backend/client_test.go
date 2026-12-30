@@ -465,7 +465,7 @@ func TestClient_FetchAllSiteHealth_SuccessfulFetch(t *testing.T) {
 		},
 	}
 
-	siteHealthData, _, err := client.FetchAllSiteHealth(ctx, qm)
+	siteHealthData, _, err := client.FetchAllSiteHealth(ctx, qm, new(int))
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -522,7 +522,7 @@ func TestClient_FetchAllSiteHealth_EmptyResponse(t *testing.T) {
 		},
 	}
 
-	siteHealthData, _, err := client.FetchAllSiteHealth(ctx, qm)
+	siteHealthData, _, err := client.FetchAllSiteHealth(ctx, qm, new(int))
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
