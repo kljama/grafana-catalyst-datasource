@@ -3,8 +3,7 @@
 # Version updates are kept small: majors and pinned versions of the toolchain come from the
 # Grafana plugin template (npx @grafana/create-plugin@latest update), not one by one.
 # Security updates must stay complete. Only these settings leave them alone:
-#   - ignore with "update-types", allow with "dependency-type: direct", cooldown,
-#     open-pull-requests-limit
+#   - ignore with "update-types", cooldown, schedule, open-pull-requests-limit
 # Do not use here, they also block security updates:
 #   - ignore without "update-types", allow with "dependency-name",
 #     versioning-strategy "lockfile-only"
@@ -85,16 +84,16 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
-      interval: "weekly"
+      # Monthly to keep version updates few. The schedule does not delay security updates.
+      interval: "monthly"
     cooldown:
       default-days: 5
     open-pull-requests-limit: 5
-    # Indirect modules keep the versions the plugin SDK was tested with. "direct" does not
-    # limit security updates; the weekly govulncheck run (security.yml) covers both.
-    # The template allows only the SDK by name, which would also block security updates of
-    # every other module (SDK v0.303.3 selected a vulnerable x/net).
+    # The template allows only the plugin SDK. Indirect modules are included here because
+    # the newest SDK can still select a vulnerable one (v0.303.3 selected a vulnerable x/net),
+    # and security updates must reach them.
     allow:
-      - dependency-type: "direct"
+      - dependency-type: "all"
     ignore:
       # Direct only because of a test; the SDK decides the version.
       - dependency-name: "google.golang.org/grpc"
