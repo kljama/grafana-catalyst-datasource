@@ -102,9 +102,13 @@ func (q *QueryModel) validate() error {
 	// A site ID goes into a filter with wildcards (ADR-0011), so "**" would select all
 	// sites. "*" is the only wildcard of the API specification.
 	for _, id := range q.SiteID {
-		if id != allSitesValue && strings.Contains(id, "*") {
+		if id != starValue && strings.Contains(id, "*") {
 			return errSiteWildcard
 		}
+	}
+	// The editor of 1.5.0 kept the site type when the query type was changed to issues.
+	if strings.TrimSpace(q.QueryType) != "siteHealth" {
+		return nil
 	}
 	return q.normalizeSiteType()
 }
@@ -112,7 +116,7 @@ func (q *QueryModel) validate() error {
 // maxSites is the limit for site IDs before the site list is known. "All" of a variable
 // can select thousands; dsInstance.reduceSites removes those that add nothing.
 func (q *QueryModel) maxSites() int {
-	if slices.ContainsFunc(q.SiteID, func(id string) bool { return !uuidPattern.MatchString(id) && id != allSitesValue }) {
+	if slices.ContainsFunc(q.SiteID, func(id string) bool { return !uuidPattern.MatchString(id) }) {
 		return maxSitesPerQuery
 	}
 	return maxSelectedSites
@@ -126,9 +130,6 @@ func (q *QueryModel) normalizeSiteType() error {
 		for _, t := range CommaList(text).Values() {
 			t = strings.ToLower(t)
 			switch t {
-			case allSitesValue:
-				q.SiteType = nil
-				return nil
 			case typeArea, typeBuilding, typeFloor:
 				if !slices.Contains(types, t) {
 					types = append(types, t)
@@ -147,10 +148,12 @@ func tooManyError(n int, what string, limit int) error {
 	return fmt.Errorf("the query selects %d %s, the maximum is %d", n, what, limit)
 }
 
-// allSitesValue is the usual "All" value of a dashboard variable.
-const allSitesValue = "*"
+// starValue means in each filter what it meant in 1.5.0 (ADR-0017). As a site ID it selects
+// all issues, but no row of site health. "All" of a variable does not arrive as "*" in
+// the list filters: see selectsAll in src/interpolation.ts.
+const starValue = "*"
 
-var errSiteWildcard = errors.New("a site ID of the query contains the wildcard *; use complete site IDs, or a single * for all sites")
+var errSiteWildcard = errors.New("a site ID of the query contains the wildcard *; use complete site IDs, or no site for all sites")
 
 // issueLimit returns the row limit of an issues query, and the notice to show if
 // that limit cuts the result although the user did not ask for it.

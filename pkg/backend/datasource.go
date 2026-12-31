@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -135,7 +134,7 @@ func frameSize(frame *data.Frame) int {
 // many for one request, as with "All" of a variable. The request finds the same.
 func (i *dsInstance) reduceSites(ctx context.Context, qm *QueryModel) error {
 	n := len(qm.SiteID)
-	if n <= maxSitesPerQuery || slices.Contains(qm.SiteID, allSitesValue) {
+	if n <= maxSitesPerQuery {
 		return nil
 	}
 	if err := i.sites.EnsureCache(ctx); err != nil {

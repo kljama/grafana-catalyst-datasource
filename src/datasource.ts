@@ -22,7 +22,7 @@ import {
 } from './types';
 import { parseError } from './errors';
 import { migrateQuery } from './migrations';
-import { interpolateList, splitText } from './interpolation';
+import { interpolateList, selectsAll, splitText } from './interpolation';
 import { DEFAULT_HEALTH_METRICS } from './healthMetrics';
 import { parseVariableQuery } from './variableQuery';
 import { logger } from './logger';
@@ -85,10 +85,15 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
     const q = migrateQuery(query);
     const replaceString = (val: string | undefined) =>
       val === undefined ? undefined : getTemplateSrv().replace(val, scopedVars);
-    const replaceList = (val: string[] | undefined) => (val === undefined ? undefined : interpolateList(val, scopedVars));
-    // One text for several values. The backend splits it at the commas.
+    // "All" with the value * removes the filter. A typed * stays, with its meaning of 1.5.0
+    // (ADR-0017).
+    const replaceList = (val: string[] | undefined) =>
+      val === undefined ? undefined : selectsAll(val, scopedVars) ? [] : interpolateList(val, scopedVars);
+    // One text for several values. The backend splits it at the commas, but not next to a *.
     const replaceText = (val: string | undefined) =>
-      val === undefined ? undefined : interpolateList(splitText(val), scopedVars).join(',');
+      val === undefined || splitText(val).includes('*')
+        ? replaceString(val)
+        : interpolateList(splitText(val), scopedVars).join(',');
 
     return {
       ...q,
@@ -96,7 +101,7 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
       // With IDs, these are the labels of the picker. The older site health API also shows
       // sites with these names, as in 1.5.0 (ADR-0018). The new picker saves full paths,
       // which match no other site.
-      siteName: replaceList(q.siteName),
+      siteName: selectsAll(q.siteId ?? [], scopedVars) ? [] : replaceList(q.siteName),
       priority: replaceList(q.priority),
       status: replaceList(q.status),
       siteType: replaceList(q.siteType),

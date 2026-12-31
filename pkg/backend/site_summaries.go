@@ -133,6 +133,13 @@ func (i *dsInstance) healthSummaries(ctx context.Context, qm *QueryModel) ([]map
 		return nil, err
 	}
 	if len(qm.SiteID) > 0 {
+		// "*" selects no site, as with the older API.
+		qm.SiteID = slices.DeleteFunc(qm.SiteID, func(id string) bool { return id == starValue })
+		if len(qm.SiteID) == 0 && len(qm.SiteName) == 0 {
+			return nil, nil
+		}
+	}
+	if len(qm.SiteID) > 0 {
 		qm.SiteName = nil // labels of the picker
 	}
 	listErr := i.sites.EnsureSoon(ctx)
@@ -220,7 +227,7 @@ func (i *dsInstance) selectSites(ctx context.Context, qm *QueryModel, listErr er
 	unresolved, sel.floors = map[string]error{}, map[string]bool{}
 	for _, id := range qm.SiteID {
 		// Look before reduceSites: it removes floors below other selected sites.
-		if site, err := i.sites.GetSiteByID(ctx, id); id != allSitesValue && (err != nil || strings.EqualFold(site.Type, typeFloor)) {
+		if site, err := i.sites.GetSiteByID(ctx, id); err != nil || strings.EqualFold(site.Type, typeFloor) {
 			sel.floors[strings.ToLower(id)] = true
 		}
 	}
@@ -279,7 +286,7 @@ func (i *dsInstance) summaryFilter(qm *QueryModel, sel siteSelection, types []st
 	if len(patterns) > 0 {
 		p["siteHierarchyId"] = patterns
 	} else {
-		ids = nil // Global or "*"
+		ids = nil // Global
 	}
 	if notice != "" && !sel.all {
 		notices = append(notices, notice)

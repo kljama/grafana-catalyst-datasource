@@ -63,7 +63,6 @@ func TestSiteHealth_Source(t *testing.T) {
 		{"type", map[string]any{"metrics": newMetric, "siteType": "BUILDING"}, []string{"building"}},
 		{"types", map[string]any{"metrics": newMetric, "siteType": []string{"Area", "floor"}}, []string{"area", "floor"}},
 		{"types as text", map[string]any{"metrics": newMetric, "siteType": "BUILDING, AREA"}, both},
-		{"all value", map[string]any{"metrics": newMetric, "siteType": []string{"*"}}, both},
 		{"floors, all metrics", map[string]any{"siteType": "floor"}, []string{"floor"}},
 		{"floors, metric that both have", map[string]any{"siteType": "floor", "metrics": []string{"clientCount"}}, []string{"floor"}},
 	} {
@@ -98,7 +97,6 @@ func TestSiteHealth_SiteFilter(t *testing.T) {
 		{"none", map[string]any{}, all},
 		{"Global", map[string]any{"siteId": []string{fakeUUID(1)}}, all},
 		{"Global by name", map[string]any{"siteName": []string{"Global"}}, all},
-		{"all value", map[string]any{"siteId": []string{"*"}}, all},
 		{"country: all levels below", map[string]any{"siteId": []string{fakeUUID(2)}}, all},
 		{"area", map[string]any{"siteId": []string{fakeUUID(3)}}, []string{"/Wien", "/Wien/HQ"}},
 		// The picker saves the names too. The other HQ has the same name.
@@ -114,25 +112,15 @@ func TestSiteHealth_SiteFilter(t *testing.T) {
 		{"site and parent", map[string]any{"siteName": []string{"HQ"}, "parentSiteName": "Graz"}, []string{"/Graz/HQ"}},
 		{"deleted site", map[string]any{"siteId": []string{missing}}, nil},
 	} {
-		// The older API: rows of 1.5.0, see site_health_saved_test.go. "All" of a variable
-		// with the value * found nothing there.
-		sources := map[string][]string{"new": newMetric}
-		if c.name == "all value" {
-			sources["old"] = oldMetric
+		// The older API: rows of 1.5.0, see site_health_saved_test.go.
+		f := newFakeCC(t)
+		c.query["metrics"] = newMetric
+		dr := healthQuery(t, f, c.query)
+		if got := healthPaths(t, f, dr); dr.Error != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, error %v; want %q", c.name, got, dr.Error, c.want)
 		}
-		for source, metrics := range sources {
-			f := newFakeCC(t)
-			q := map[string]any{"metrics": metrics}
-			for k, v := range c.query {
-				q[k] = v
-			}
-			dr := healthQuery(t, f, q)
-			if got := healthPaths(t, f, dr); dr.Error != nil || !slices.Equal(got, c.want) {
-				t.Errorf("%s, %s API: %q, error %v; want %q", c.name, source, got, dr.Error, c.want)
-			}
-			if c.name == "deleted site" && !frameHasNotice(dr, "1 of 1 selected sites are not in the site list") {
-				t.Errorf("%s, %s API: no notice", c.name, source)
-			}
+		if c.name == "deleted site" && !frameHasNotice(dr, "1 of 1 selected sites are not in the site list") {
+			t.Errorf("%s: no notice", c.name)
 		}
 	}
 }
@@ -329,11 +317,22 @@ func TestSiteHealth_SummariesPaging(t *testing.T) {
 }
 
 func TestSec_SiteTypeIsValidated(t *testing.T) {
-	for _, v := range []string{`"$type"`, `["area","x&limit=1"]`, `"global"`, `"` + strings.Repeat("a", 600) + `"`} {
+	for _, v := range []string{`"$type"`, `"*"`, `["area","*"]`, `["area","x&limit=1"]`, `"global"`, `"` + strings.Repeat("a", 600) + `"`} {
 		f := newFakeCC(t)
 		dr := secQuery(context.Background(), NewDatasource(), f.pluginContext("u"), `{"queryType":"siteHealth","siteType":`+v+`}`)
 		if dr.Error == nil || dr.Status != backend.StatusBadRequest || f.total() != 0 {
 			t.Errorf("%.40s: error %v, %d requests", v, dr.Error, f.total())
+		}
+	}
+}
+
+// The editor of 1.5.0 kept the text of the site type when the query type was changed.
+func TestIssues_LeftoverSiteTypeIsIgnored(t *testing.T) {
+	for _, queryType := range []string{"alerts", "assuranceIssues", ""} {
+		f := newFakeCC(t)
+		dr := f.runQuery(t, NewDatasource(), "u", map[string]any{"queryType": queryType, "siteType": "nonsense"})
+		if dr.Error != nil || frameRows(dr) != 4 { // all issues of the fake
+			t.Errorf("%q: %d rows, error %v", queryType, frameRows(dr), dr.Error)
 		}
 	}
 }
@@ -398,7 +397,7 @@ func TestIssues_ListsForDeviceAndMAC(t *testing.T) {
 	for query, want := range map[string]map[string][]string{
 		`{"networkDeviceId":["a","b","a"],"macAddress":"68:ca:e4:79:3f:20, a0:b1:c2:d3:e4:f5"}`: {"networkDeviceId": {"a", "b"}, "macAddress": {"68:ca:e4:79:3f:20", "a0:b1:c2:d3:e4:f5"}},
 		`{"networkDeviceIpAddress":["10.0.0.1","10.0.0.2"],"issueName":["x","y"]}`:              {"networkDeviceIpAddress": {"10.0.0.1", "10.0.0.2"}, "name": {"x", "y"}},
-		`{"networkDeviceId":"*","macAddress":["*"],"priority":["*"],"status":"*"}`:              {"networkDeviceId": nil, "macAddress": nil, "priority": nil, "status": nil},
+		`{"networkDeviceId":"*","macAddress":["*"],"priority":["*"],"status":"*"}`:              {"networkDeviceId": {"*"}, "macAddress": {"*"}, "priority": nil, "status": nil},
 		`{"networkDeviceId":[""],"macAddress":null}`:                                            {"networkDeviceId": nil, "macAddress": nil},
 	} {
 		f := newFakeCC(t)
@@ -447,6 +446,7 @@ func TestIssues_IgnoredFilterValueHasNotice(t *testing.T) {
 		`{"status":["open","ACTIVE"]}`: "status",
 		`{"priority":["p1"]}`:          "",
 		`{"priority":["*"]}`:           "",
+		`{"priority":["*","bogus"]}`:   "priority",
 	} {
 		f := newFakeCC(t)
 		dr := secQuery(context.Background(), NewDatasource(), f.pluginContext("u"), q)

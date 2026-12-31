@@ -58,6 +58,11 @@ func (l *StringList) UnmarshalJSON(b []byte) error {
 type CommaList string
 
 func (l *CommaList) UnmarshalJSON(b []byte) error {
+	var text string
+	if json.Unmarshal(b, &text) == nil {
+		*l = CommaList(text)
+		return nil
+	}
 	var list StringList
 	if err := list.UnmarshalJSON(b); err != nil {
 		return err
@@ -66,12 +71,12 @@ func (l *CommaList) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Values returns the different values. "*", the usual "All" value of a variable, removes
-// the filter.
+// Values returns the different values. A text with the value "*" is not split: it goes to
+// the API as it is, as in 1.5.0 (ADR-0017).
 func (l CommaList) Values() []string {
 	values := uniqueStrings(strings.Split(string(l), ","))
-	if slices.Contains(values, allSitesValue) {
-		return nil
+	if slices.Contains(values, starValue) {
+		return []string{string(l)}
 	}
 	return values
 }
@@ -193,13 +198,14 @@ func (q *QueryModel) normalize() {
 }
 
 // noticeIgnored warns about filter values that the API does not know, for example of a
-// variable that does not exist. They are left out, so the panel shows more issues.
+// variable that does not exist. They are left out, so the panel shows more issues. "*" is
+// left out too, but then this is what the user wants.
 func (q *QueryModel) noticeIgnored(name string, values []string, known func(string) bool) {
-	if q.QueryType == "siteHealth" || slices.Contains(values, allSitesValue) {
+	if q.QueryType == "siteHealth" {
 		return
 	}
 	for _, v := range values {
-		if !known(v) {
+		if v != starValue && !known(v) {
 			q.notices = append(q.notices, fmt.Sprintf("Ignored the unknown %s '%s'.", name, v))
 			return // one is enough
 		}

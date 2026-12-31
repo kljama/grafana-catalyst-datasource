@@ -30,6 +30,20 @@ export function interpolateList(values: string[], scopedVars: ScopedVars): strin
   return [...out];
 }
 
+// One variable, without a format such as ${site:csv}.
+const VARIABLE = /^(\$\w+|\$\{\w+\}|\[\[\w+\]\])$/;
+
+/**
+ * Reports whether an entry is a variable with "All" selected and * as its custom "All" value.
+ * Grafana inserts only the custom "All" value without calling the format function, so a typed *
+ * and a normal value * of a variable are not meant.
+ */
+export function selectsAll(values: string[], scopedVars: ScopedVars): boolean {
+  return values.some(
+    (text) => VARIABLE.test(text.trim()) && getTemplateSrv().replace(text.trim(), scopedVars, () => '')?.trim() === '*'
+  );
+}
+
 /** Splits the text of an input field with several values. */
 export function splitText(text: string): string[] {
   return text

@@ -106,16 +106,67 @@ func answerOf(t *testing.T, c *healthCC, query string, from, to time.Time) saved
 }
 
 // Saved panels and alert rules of 1.5.0 must get the same rows, columns and values from
-// the same requests (ADR-0018). The file was recorded with the code of 1.5.0:
-// RECORD_1_5_0=1 go test ./pkg/backend -run TestSiteHealth_SavedQueriesOf150
-// in a checkout of v1.5.0 with this file and healthcc_test.go. Never record it with a
+// the same requests (ADR-0018). The files were recorded with the code of 1.5.0:
+// RECORD_1_5_0=1 go test ./pkg/backend -run Of150
+// in a checkout of v1.5.0 with this file and healthcc_test.go. Never record them with a
 // later version.
 func TestSiteHealth_SavedQueriesOf150(t *testing.T) {
-	const file = "testdata/site_health_1.5.0.json"
+	compareWith150(t, "testdata/site_health_1.5.0.json", savedQueries(), 86)
+}
+
+// A typed "*" has no meaning that it did not have in 1.5.0, alone and next to other
+// values (ADR-0017).
+func TestFilters_StarOf150(t *testing.T) {
+	compareWith150(t, "testdata/star_1.5.0.json", starQueries(), 6)
+}
+
+// starQueries have the value "*" in each filter.
+func starQueries() map[string]string {
+	hq := fakeUUID(4)
+	out := map[string]string{}
+	for name, filter := range map[string]string{
+		"ID":                     `"siteId":["*"]`,
+		"ID as text":             `"siteId":" * "`,
+		"ID and label":           `"siteId":["*"],"siteName":["*"]`,
+		"ID and name":            `"siteId":["*"],"siteName":["HQ"]`,
+		"ID after another":       `"siteId":["` + hq + `","*"]`,
+		"ID before another":      `"siteId":["*","` + hq + `"]`,
+		"ID next to a floor":     `"siteId":["*","` + fakeUUID(5) + `"]`,
+		"ID, another and labels": `"siteId":["` + hq + `","*"],"siteName":["HQ","*"]`,
+		"ID and parent":          `"siteId":["*"],"parentSiteName":"Graz"`,
+		"name":                   `"siteName":["*"]`,
+		"name after another":     `"siteName":["Wien","*"]`,
+		"parent name":            `"parentSiteName":"*"`,
+		"parent ID":              `"parentSiteId":"*"`,
+	} {
+		for ty, siteType := range map[string]string{"": ``, ", BUILDING": `,"siteType":"BUILDING"`} {
+			out["health, "+name+ty] = `{"queryType":"siteHealth","metrics":["networkHealthAverage","numberOfClients"],` + filter + siteType + `}`
+		}
+		out["issues, "+name] = `{` + filter + `}`
+	}
+	for _, field := range []string{"macAddress", "networkDeviceId", "networkDeviceIpAddress", "issueName"} {
+		for _, text := range []string{"*", " * ", "68:*", "x,*", "*,x", "x, *", "*,*"} {
+			out["issues, "+field+" "+text] = fmt.Sprintf(`{%q:%q}`, field, text)
+		}
+	}
+	for field, value := range map[string]string{"priority": "P2", "status": "RESOLVED"} {
+		for _, list := range []string{`["*"]`, `"*"`, `["*","` + value + `"]`, `["` + value + `","*"]`, `["*","x"]`} {
+			out["issues, "+field+" "+list] = fmt.Sprintf(`{%q:%s}`, field, list)
+		}
+	}
+	for _, field := range []string{"severity", "issueStatus", "deviceId"} {
+		out["issues, "+field] = fmt.Sprintf(`{%q:"*"}`, field)
+	}
+	return out
+}
+
+// compareWith150 compares the answers to the queries with the recorded ones in file. At
+// least minWithRows of them must have rows.
+func compareWith150(t *testing.T, file string, queries map[string]string, minWithRows int) {
 	now := time.Now()
 	c := newSavedCC(t)
 	got := map[string]savedAnswer{}
-	for name, q := range savedQueries() {
+	for name, q := range queries {
 		got[name] = answerOf(t, c, q, now.Add(-6*time.Hour), now)
 	}
 	got["history"] = answerOf(t, c, `{"queryType":"siteHealth"}`, now.Add(-48*time.Hour), now.Add(-24*time.Hour))
@@ -150,7 +201,7 @@ func TestSiteHealth_SavedQueriesOf150(t *testing.T) {
 			t.Errorf("%s:\n got %.600s\nwant %.600s", name, fmt.Sprintf("%+v", g), fmt.Sprintf("%+v", w))
 		}
 	}
-	if withRows < len(want)/2 {
+	if withRows < minWithRows {
 		t.Errorf("only %d of %d recorded answers have rows", withRows, len(want))
 	}
 }

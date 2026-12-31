@@ -310,10 +310,13 @@ describe('DataSource', () => {
 
   describe('multi-value variables', () => {
     // Like Grafana: a format function gets the values, without it they become {a,b}.
-    const values: Record<string, string | string[]> = { sites: ['s1', 's2'], one: 's3', none: '', macs: ['m1', 'm2'], types: ['area', 'floor'] };
+    const values: Record<string, string | string[]> = { sites: ['s1', 's2'], one: 's3', none: '', macs: ['m1', 'm2'], types: ['area', 'floor'], star: '*' };
     beforeEach(() => {
       mockTemplateSrv.replace = jest.fn((text: string | undefined, _scoped: unknown, format?: any) =>
-        (text ?? '').replace(/\$(\w+)/g, (match, name) => {
+        (text ?? '').replace(/\$\{?(\w+)\}?/g, (match, name) => {
+          if (name === 'all') {
+            return '*'; // "All" with the custom value *: Grafana does not call the format function
+          }
           const v = values[name];
           if (v === undefined) {
             return match;
@@ -334,6 +337,33 @@ describe('DataSource', () => {
       expect(apply({ [key]: ' x, $macs ' })[key]).toBe('x,m1,m2');
       expect(apply({ [key]: '$none' })[key]).toBe('');
       expect(apply({})[key]).toBeUndefined();
+    });
+
+    const lists = ['siteId', 'siteName', 'priority', 'status', 'siteType', 'metrics'] as const;
+    const texts = ['networkDeviceId', 'networkDeviceIpAddress', 'macAddress', 'issueName'] as const;
+
+    // ADR-0017. The site "*" shows no site health, as in 1.5.0, so "All" must not send it.
+    it.each(lists)('"All" with the value * removes the filter %s', (key) => {
+      for (const list of [['$all'], ['${all}'], ['x', '$all'], ['$all', '$sites']]) {
+        expect(apply({ [key]: list })[key]).toEqual([]);
+      }
+    });
+
+    it('"All" sites also removes the names', () => {
+      expect(apply({ siteId: ['$all'], siteName: ['HQ'] })).toMatchObject({ siteId: [], siteName: [] });
+    });
+
+    it.each(lists)('a typed * stays in %s', (key) => {
+      expect(apply({ [key]: ['*'] })[key]).toEqual(['*']);
+      expect(apply({ [key]: ['*', 'x', '$star'] })[key]).toEqual(['*', 'x']);
+    });
+
+    it.each(texts)('%s with * is sent as it is', (key) => {
+      for (const text of ['*', ' * ', 'x, *', '*,*', '68:*']) {
+        expect(apply({ [key]: text })[key]).toBe(text);
+      }
+      expect(apply({ [key]: '$all' })[key]).toBe('*');
+      expect(apply({ [key]: '$star' })[key]).toBe('*');
     });
 
     // Saved panels depend on it: see "HQ of Wien, also a name" in site_health_1.5.0.json.

@@ -31,9 +31,13 @@ func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID 
 	if summaries {
 		api, path, read = apiHealthSummaries, healthSummariesPath, i.healthSummaries
 	}
+	star := slices.Contains(qm.SiteID, starValue)
 	rows, err := read(ctx, qm)
 	if err != nil {
 		return nil, err
+	}
+	if star && len(rows) == 0 {
+		qm.notices = append(qm.notices, "The site * selects no site in a site health query. Remove it to see all sites.")
 	}
 	frame, err := healthFrame(rows, refID, qm, api)
 	if err != nil {
@@ -88,9 +92,6 @@ func isTotalName(name string) bool {
 // per request, and no filter for sites. The requests, rows and values are those of 1.5.0:
 // site_health_saved_test.go compares them.
 func (i *dsInstance) olderSiteHealth(ctx context.Context, qm *QueryModel) ([]map[string]any, error) {
-	if slices.Contains(qm.SiteID, allSitesValue) {
-		qm.SiteID, qm.SiteName = nil, nil
-	}
 	unresolved := map[string]error{}
 	if len(qm.SiteID) == 0 {
 		for _, name := range qm.SiteName {
@@ -152,7 +153,7 @@ func (i *dsInstance) olderSiteHealth(ctx context.Context, qm *QueryModel) ([]map
 	if err := checkNames(qm, all, shown, unresolved, matches); err != nil {
 		return nil, err
 	}
-	if len(shown) == 0 && len(all) > 0 && len(qm.SiteID) > 0 {
+	if len(shown) == 0 && len(all) > 0 && len(qm.SiteID) > 0 && !slices.Contains(qm.SiteID, starValue) {
 		qm.notices = append(qm.notices, "With these metrics, a selected site shows itself and the sites directly below it, areas and buildings only. A metric of the site health summaries API, for example issueCount, shows all sites below it.")
 	}
 	if slices.ContainsFunc(qm.Metrics, func(m string) bool { return strings.EqualFold(m, "siteHierarchy") }) {

@@ -147,12 +147,6 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 			p.Add(name, value)
 		}
 	}
-	if slices.Contains(q.Priority, allSitesValue) {
-		q.Priority = nil
-	}
-	if slices.Contains(q.Status, allSitesValue) {
-		q.Status = nil
-	}
 	for _, prio := range q.Priority {
 		v, ok := normalizePriority(prio, "")
 		addUnique("priority", v, ok)
