@@ -137,19 +137,29 @@ func (st *SiteTranslator) GetSiteName(ctx context.Context, id string) (string, e
 	return site.Name, nil
 }
 
-// ambiguousSiteError: several sites have the name. The text does not list them,
-// because their paths are text of Catalyst Center (ADR-0008).
+// ambiguousSiteError: several sites have the name, or may have it because the site
+// list is not complete (sites is 1 then). The text does not list them, because their
+// paths are text of Catalyst Center (ADR-0008).
 type ambiguousSiteError struct {
-	name  string
-	sites int
+	name   string
+	sites  int
+	isPath bool // name is the full path of all these sites
 }
 
 func (e *ambiguousSiteError) Error() string {
-	return fmt.Sprintf("site '%s' is ambiguous: %d sites have this name; use the full path, for example Global/Area/Building, or the site ID", e.name, e.sites)
+	const advice = "use the full path, for example Global/Area/Building, or the site ID"
+	switch {
+	case e.isPath:
+		return fmt.Sprintf("site '%s' is ambiguous: %d sites have this path; use the site ID", e.name, e.sites)
+	case e.sites == 1:
+		return fmt.Sprintf("site '%s' may be ambiguous: the site list is not complete, so other sites can have this name; %s", e.name, advice)
+	}
+	return fmt.Sprintf("site '%s' is ambiguous: %d sites have this name; %s", e.name, e.sites, advice)
 }
 
 // GetSiteID resolves the name of a site or its full path (nameHierarchy) to the ID.
 // The case does not matter. A name that several sites have is an error (ADR-0013).
+// If the list is not complete, only the full path is sure to mean one site.
 //
 // Names are rare in queries, so a search is enough: an index would need the memory
 // of all paths a second time.
@@ -164,21 +174,23 @@ func (st *SiteTranslator) GetSiteID(ctx context.Context, name string) (string, e
 		s := &st.allSites[i]
 		switch {
 		case s.ID == "" || name == "":
-		case strings.EqualFold(s.NameHierarchy, name):
+		// Global can have no nameHierarchy: its name is its path.
+		case strings.EqualFold(s.NameHierarchy, name),
+			s.NameHierarchy == "" && strings.EqualFold(s.Type, "global") && strings.EqualFold(s.Name, name):
 			byPath = append(byPath, s.ID)
 		case strings.EqualFold(s.Name, name):
 			byName = append(byName, s.ID)
 		}
 	}
-	found := byPath
-	if len(found) == 0 {
-		found = byName
-	}
 	switch {
-	case len(found) == 1:
-		return found[0], nil
-	case len(found) > 1:
-		return "", &ambiguousSiteError{name: name, sites: len(found)}
+	case len(byPath) == 1:
+		return byPath[0], nil
+	case len(byPath) > 1:
+		return "", &ambiguousSiteError{name: name, sites: len(byPath), isPath: true}
+	case len(byName) == 1 && !st.incomplete:
+		return byName[0], nil
+	case len(byName) > 0:
+		return "", &ambiguousSiteError{name: name, sites: len(byName)}
 	case st.incomplete:
 		return "", fmt.Errorf("site '%s' not found; the site list is not complete", name)
 	}

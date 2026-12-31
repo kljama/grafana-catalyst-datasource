@@ -199,7 +199,8 @@ func addNotices(frame *data.Frame, notices []string) {
 // querySiteHealth handles the specific logic for the 'siteHealth' query type.
 // unresolved are the site names that are not in the site list or not unique there. The
 // rows carry names and hierarchies themselves, so such a name is an error only if no
-// row has it.
+// row has it and the site list does not have it either. A site without a row, for
+// example a floor, is "no data".
 func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID string, unresolved map[string]error) (*data.Frame, error) {
 	// When siteType is not specified, Catalyst Center API defaults to AREA only.
 	// To ensure both areas and buildings (like child buildings under a city/area) are retrieved,
@@ -241,23 +242,31 @@ func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID 
 	if failed == len(siteTypes) {
 		return nil, firstErr
 	}
+	// Filter data based on user selections: siteId, siteName, parentSiteId, parentSiteName
+	shown := filterSiteHealthData(all, *qm)
 	for _, name := range qm.SiteName {
 		err, missing := unresolved[name]
-		if !missing || !slices.ContainsFunc(all, func(row map[string]any) bool { return siteMatchesQuery(row, nil, []string{name}) }) {
+		if !missing {
 			continue
 		}
-		delete(unresolved, name)
 		var ambiguous *ambiguousSiteError
-		if errors.As(err, &ambiguous) {
-			qm.notices = append(qm.notices, fmt.Sprintf("%d sites are named '%s'. All of them are shown.", ambiguous.sites, name))
+		known := errors.As(err, &ambiguous) && !ambiguous.isPath
+		if !known && !slices.ContainsFunc(all, func(row map[string]any) bool { return siteMatchesQuery(row, nil, []string{name}) }) {
+			return nil, err
+		}
+		// Count the rows, not the site list: other filters and the site type can hide
+		// some of these sites.
+		n := 0
+		for _, row := range shown {
+			if rowHasSiteName(row, name) {
+				n++
+			}
+		}
+		if n > 1 {
+			qm.notices = append(qm.notices, fmt.Sprintf("%d sites are named '%s' in this result. Use the site ID to select one of them.", n, name))
 		}
 	}
-	if err := firstUnresolved(qm.SiteName, unresolved); err != nil {
-		return nil, err
-	}
-
-	// Filter data based on user selections: siteId, siteName, parentSiteId, parentSiteName
-	return SiteHealthResponseToDataFrame(filterSiteHealthData(all, *qm), refID, qm.Metrics)
+	return SiteHealthResponseToDataFrame(shown, refID, qm.Metrics)
 }
 
 // ---- CheckHealth ----
