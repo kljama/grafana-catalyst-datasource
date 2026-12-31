@@ -12,20 +12,30 @@ Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 on
 This release adds the site health summaries API and corrects the editors and dashboard variables. It was tested with a simulated server that follows the API specification, not with real site health data.
 
 ### Before you update
-- **The rows "All Sites" and "All Buildings" are gone** from site health. They counted every site a second time. Sums, averages, minimums and row counts over a panel change, and so do alert rules that use them. A query that names one of them as its site still gets it.
-- **Site health with a selected site shows other rows:**
-  - All sites below the selected one, not only the next level.
-  - No longer other sites that have the same name.
-  - Global shows all sites. Before, it showed only the sites directly below it.
-- **Values can come from another API.** Queries whose metrics all exist in the site health summaries API use it. Column names stay the same, and the documentation describes the same quantities. Compare important panels and alert thresholds after the update. Rows can be in another order.
-- **A site type other than area, building or floor is an error.** Before, it was sent to Catalyst Center.
-- **`wiredClients` and `wirelessClients` in hand-written queries** never show the number of good clients any more.
-- **The variable `sites` returns all sites**, not only those with recent issues. Its text is now the full path; the value is still the ID. A regular expression on the text may need a change.
-- **Multi-value variables now filter.** Panels that were empty because of them show data.
+Saved site health panels and alert rules keep their rows, columns and values, with the same number of requests. The exceptions are hand-written queries, because the editor of 1.5.0 could not save these:
+
+- **Metrics that 1.5.0 did not know,** for example `issueCount`, were empty columns. They now have values. An alert rule on such a column can start to fire.
+- **Such a metric together with one of the older API,** for example `networkHealthAverage`, is an error. Use two queries.
+- **The value `*` as a site** means all sites in site health. Before, it found nothing.
+
+Changes for other panels:
+
+- **The site type** was a free text. Area and building stay as they are, and the text `BUILDING, AREA`, which Catalyst Center refused, now means both. Another text is an error of the plugin; before, Catalyst Center refused it.
+- **Panels with a multi-value variable or "All" show other rows,** because these variables now filter:
+  - Site and priority variables with several values: the panel was empty (site) or showed all priorities, and now shows the selection.
+  - `$device` and `$mac` from the variable queries `devices` and `macs`: the variable was empty, so the panel showed **all** issues. It now shows only those of the selected devices, which are **fewer**.
+- **The variable `sites` returns all sites**, not only those with recent issues. Its text is now the full path; the value is still the ID. A regular expression on the text may need a change. A panel or row that is repeated over this variable is repeated for every site: use a search text or select sites, because each repetition sends its own requests.
+- **A query whose filters need more than 6,900 bytes** is an error before it is sent. A gateway of Catalyst Center refused such requests at about 7 KB.
 - Panels saved with this version can fail in 1.5.0, because several site types are saved as a list.
 
+### Known limits
+- **Site health still has the rows "All Sites" and "All Buildings"**, which count every site a second time. Select a site type and leave out these rows before you add up values. Queries with a metric of the site health summaries API do not have them.
+- **Site health with a selected site** shows only the sites directly below it. A site that was picked in 1.5.0 also shows other sites with the same name; pick it again to change that. Queries with a metric of the site health summaries API show all sites below the selected one and nothing else.
+- **The site health summaries API costs more requests:** one per 20 sites, the older API one per 50. A query can read at most 800 sites; with more, it is an error at once. Select sites or a site type. Panels with the same filters and time range that load together share the requests.
+
 ### Added
-- **Site health:** issue counts (total, P1 to P4), client data usage, health percentages per device type, floors, and the full site path.
+- **Site health:** issue counts (total, P1 to P4), client data usage, health percentages per device type and floors, from the site health summaries API. If this API fails, the query is an error, so an alert rule notices it. Also the full site path, with both APIs.
+- **The query inspector** shows which API answered a site health query.
 - **Dashboard variables** can be selected in all pickers of the query editor.
 - **Several values**, separated by commas, in Device ID, Device IP, MAC Address and Issue Type.
 - **AI-Driven and Global Issues** can also select the issues that are not AI-driven or not global.
@@ -33,13 +43,13 @@ This release adds the site health summaries API and corrects the editors and das
 
 ### Changed
 - **The site picker** shows full paths and reads the site list once per editor.
-- **A new site health query** starts with six metrics. Saved queries without metrics still show all columns of the older API.
-- **If the new API fails**, the older one answers, with a notice on the panel.
+- **A new site health query** starts with six metrics of the older API. Saved queries without metrics still show all columns of that API.
 - **The setting "API Endpoint"** is now called "Default query type". It never affected saved queries.
 
 ### Fixed
-- **Variables with several values or "All"** gave an empty table.
+- **Site variables with several values or "All"** gave an empty table.
 - **The variables `devices` and `macs`** were always empty. They use the time range of the dashboard, at least 24 hours.
+- **Parent Site** accepts a path such as `Global/Austria/Vienna`. In 1.5.0 it found nothing.
 - **The user name** in the data source settings looked empty although it was stored.
 
 ## [1.5.0] - 2026-12-31

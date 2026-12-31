@@ -1,6 +1,6 @@
 # 0015: Site health uses two APIs
 
-Status: accepted (2026-12-31)
+Status: superseded by 0018 (2026-12-31) in the choice of the API, the fallback and the page limit. The table of equal fields and the time parameters still apply
 
 **Context.** Site health was read from `/dna/intent/api/v1/site-health`. It has no filter for sites, no floors and no issue counts. `/dna/data/api/v1/siteHealthSummaries` has them, but it lacks fields that saved panels use, for example the scores `networkHealth*`, `clientHealthWired` and `applicationHealth`. M2 showed that a changed column name or value can stop an alert rule without an error.
 

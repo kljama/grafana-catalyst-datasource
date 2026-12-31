@@ -56,7 +56,7 @@ Catalyst Center organizes endpoints by domain:
 - **Assurance Issues API:** `/dna/data/api/v1/assuranceIssues`
 - **Intent Site API:** `/dna/intent/api/v2/site`
 - **Site Health Summaries API:** `/dna/data/api/v1/siteHealthSummaries`
-- **Older Site Health API:** `/dna/intent/api/v1/site-health` (its own metrics and fallback, ADR-0015)
+- **Older Site Health API:** `/dna/intent/api/v1/site-health` (default, ADR-0018)
 
 **Base URL Rules:**
 - The configured `baseUrl` must specify the root host (for example: `https://catalyst.example.com`).
