@@ -580,34 +580,36 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
   - variable support and the editor changes.
 - [ ] Manual check on the 3.1.6 lab: a saved pre-1.2.0 site-health panel; an area/floor selection; each variable type; `$site` with multi-select.
 
-### Phase 6 – Pipeline, dev setup, docs, cleanup (ongoing)
+### Phase 6 – Pipeline, dev setup, docs, cleanup (done in 1.7.0, but for the roadmap in WP6.5)
+
+Differences: Go 1.27 instead of 1.24. `GetSiteName` and the query field `endpoint` stay, because they are used.
 
 #### WP6.1 linux/amd64 as a documented limitation
 **Fixes:** M22 (accepted per D7) · **Effort:** 0.25 d · **Depends on:** D7
 
-- [ ] Keep the linux/amd64-only build.
-- [ ] `docker-compose.yaml`: set `platform: linux/amd64` on the Grafana service, so the dev container runs under emulation on ARM machines (e.g. Apple Silicon) and the plugin loads.
-- [ ] `release.yml`: check that `dist/grafana-catalyst-datasource_linux_amd64` exists and is executable before packaging.
-- [ ] `src/README.md` requirements: "Grafana on linux/amd64 only".
+- [x] Keep the linux/amd64-only build.
+- [x] `docker-compose.yaml`: set `platform: linux/amd64` on the Grafana service, so the dev container runs under emulation on ARM machines (e.g. Apple Silicon) and the plugin loads.
+- [x] `release.yml`: check that `dist/grafana-catalyst-datasource_linux_amd64` exists and is executable before packaging.
+- [x] `src/README.md` requirements: "Grafana on linux/amd64 only".
 
 #### WP6.2 Release pipeline (unsigned)
 **Fixes:** L27, L28, L29, L32 (documented per D8) · **Effort:** 0.25 d · **Depends on:** D8
 
-- [ ] Use one version source (the git tag). `release.yml` runs `npm version --allow-same-version`, and `create_release.sh` uses the same value.
-- [ ] Use Go 1.24 in `.config/Dockerfile` and in the docs.
-- [ ] No signing. Add an installation section to `src/README.md` with `[plugins] allow_loading_unsigned_plugins = grafana-catalyst-datasource`, or the `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS` environment variable. Remove the unused `sign` npm script.
+- [x] Use one version source (the git tag). `release.yml` runs `npm version --allow-same-version`, and `create_release.sh` uses the same value.
+- [x] Use Go 1.24 in `.config/Dockerfile` and in the docs.
+- [x] No signing. Add an installation section to `src/README.md` with `[plugins] allow_loading_unsigned_plugins = grafana-catalyst-datasource`, or the `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS` environment variable. Remove the unused `sign` npm script.
 
 #### WP6.3 Dev environment
 **Fixes:** L26, L31, I5 · **Effort:** 0.5 d
 
-- [ ] `provisioning/datasources/datasources.yml`: use `jsonData.baseUrl` and `secureJsonData.username/password` placeholders, read from environment variables.
-- [ ] `supervisord.conf`: a working rebuild/watch command, an unstripped debug build for delve, and an anchored `pgrep -f 'dist/grafana-catalyst-datasource_linux_amd64'`.
-- [ ] DEVELOPER_GUIDE: run `npm run build && mage` before `docker compose up`.
+- [x] `provisioning/datasources/datasources.yml`: use `jsonData.baseUrl` and `secureJsonData.username/password` placeholders, read from environment variables.
+- [x] `supervisord.conf`: a working rebuild/watch command, an unstripped debug build for delve, and an anchored `pgrep -f 'dist/grafana-catalyst-datasource_linux_amd64'`.
+- [x] DEVELOPER_GUIDE: run `npm run build && mage` before `docker compose up`.
 
 #### WP6.4 Remove dead code
 **Fixes:** I1 · **Effort:** 0.25 d · **Depends on:** WP1.3, WP4.4, WP5.1
 
-- [ ] Delete:
+- [x] Delete:
   - `src/cache.ts` and its test;
   - `validateQuery`, `assertValidConfig`, `assertValidQuery`;
   - `formatErrorMessage` (if still unused);
@@ -622,12 +624,12 @@ Reported on a real Catalyst Center 3.1.6: "Save & test" failed with `site endpoi
 #### WP6.5 Docs and leftovers
 **Fixes:** I2, I3, I4, I7 (per D9) · **Effort:** 1 d · **Depends on:** after 1.2.0 features
 
-- [ ] `src/README.md`:
+- [x] `src/README.md`:
   - requirements: Catalyst Center 3.1.6+, Grafana 12.1+, linux/amd64, unsigned;
   - feature, query editor, site-health metric and variable sections matching 1.2.0.
-- [ ] Fix stale claims in `.github/copilot-instructions.md` (API paths `v2/site`/`site-health`, 1000 records per request, page size) and `DEVELOPER_GUIDE.md`.
-- [ ] Fix the HelpTooltip link (`kljama` account, Configuration section of the plugin README).
-- [ ] Replace the template Playwright specs with real ones, or delete them.
+- [x] Fix stale claims in `.github/copilot-instructions.md` (API paths `v2/site`/`site-health`, 1000 records per request, page size) and `DEVELOPER_GUIDE.md`.
+- [x] Fix the HelpTooltip link (`kljama` account, Configuration section of the plugin README).
+- [x] Replace the template Playwright specs with real ones, or delete them.
 - [ ] README roadmap: alerting not supported for now (D9).
 
 ## 6. Schedule (one developer)

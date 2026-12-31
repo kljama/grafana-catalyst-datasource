@@ -3,3 +3,13 @@ services:
     extends:
       file: .config/docker-compose-base.yaml
       service: grafana
+    # The backend is built for linux/amd64 only. Other machines emulate it.
+    platform: linux/amd64
+    build:
+      args:
+        GO_VERSION: 1.27.5 # as in go.mod; for DEVELOPMENT=true
+    environment:
+      # For provisioning/datasources/datasources.yml
+      CATALYST_URL: ${CATALYST_URL:-https://catalyst.example.com}
+      CATALYST_USER: ${CATALYST_USER:-}
+      CATALYST_PASSWORD: ${CATALYST_PASSWORD:-}

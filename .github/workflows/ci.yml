@@ -81,3 +81,9 @@ jobs:
 
       - name: Test (race detector)
         run: go test -race ./...
+
+      - name: Build
+        run: |
+          go run github.com/magefile/mage -v BuildAll
+          test -x dist/grafana-catalyst-datasource_linux_amd64
+          test -s dist/go_plugin_build_manifest

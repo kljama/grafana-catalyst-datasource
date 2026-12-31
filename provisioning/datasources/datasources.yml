@@ -1,5 +1,6 @@
 apiVersion: 1
 
+# The values come from the environment, see docker-compose.yaml and DEVELOPER_GUIDE.md.
 datasources:
   - name: 'catalyst-datasource'
     type: 'grafana-catalyst-datasource'
@@ -9,6 +10,7 @@ datasources:
     version: 1
     editable: true
     jsonData:
-      path: '/resources'
+      baseUrl: $CATALYST_URL
     secureJsonData:
-      apiKey: 'api-key'
+      username: $CATALYST_USER
+      password: $CATALYST_PASSWORD

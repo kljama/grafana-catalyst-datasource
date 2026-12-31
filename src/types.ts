@@ -31,8 +31,6 @@ export interface CatalystQuery extends DataQuery {
   macAddress?: string;
   siteId?: string[];
   issueName?: string;
-  // Reserved for future performance-intensive lookups (e.g., full device details)
-  enrich?: boolean;
   /** area, building, floor. Older versions saved one text, for example BUILDING. */
   siteType?: string[];
   parentSiteName?: string;
@@ -74,7 +72,6 @@ export const DEFAULT_QUERY: Partial<CatalystQuery> = {
   macAddress: '',
   siteId: [],
   issueName: '',
-  enrich: false,
   siteType: [],
   parentSiteName: '',
   siteName: [],
@@ -113,6 +110,9 @@ export interface CatalystJsonData extends DataSourceJsonData {
 
   /** If true, the certificate is verified against secureJsonData.tlsCACert. */
   tlsAuthWithCACert?: boolean;
+
+  /** How long panels share a result, in seconds. Not set: 30. 0: not at all (ADR-0019). */
+  cacheSeconds?: number;
 
   /** Name expected in the server certificate, if it differs from the host in baseUrl. */
   serverName?: string;

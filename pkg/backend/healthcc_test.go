@@ -32,6 +32,7 @@ type healthCC struct {
 	fail      func(api string, r *http.Request) int
 	extra     string // more fields of a row
 	totals    bool   // the older API has the rows "All Sites" and "All Buildings"
+	noCache   bool   // finished lists are not shared
 
 	sites  []healthSite
 	srv    *httptest.Server
@@ -190,7 +191,20 @@ func (c *healthCC) newMinute() {
 }
 
 func (c *healthCC) pluginContext() backend.PluginContext {
-	return secPC(1, 1, "u", c.srv.URL, false, tokenOnly)
+	pc := secPC(1, 1, "u", c.srv.URL, false, tokenOnly)
+	if c.noCache {
+		pc = noCache(pc)
+	}
+	return pc
+}
+
+// noCache turns the sharing of finished lists off (ADR-0019), for tests that count the
+// requests of repeated queries. Older versions ignore the setting.
+func noCache(pc backend.PluginContext) backend.PluginContext {
+	ds := *pc.DataSourceInstanceSettings
+	ds.JSONData = append([]byte(`{"cacheSeconds":0,`), ds.JSONData[1:]...)
+	pc.DataSourceInstanceSettings = &ds
+	return pc
 }
 
 // ask runs one query for the last six hours.

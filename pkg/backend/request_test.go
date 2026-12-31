@@ -55,7 +55,7 @@ func health(t *testing.T, ds *Datasource, pc backend.PluginContext) *backend.Che
 func TestRevokedToken_OneNewLoginPerCall(t *testing.T) {
 	for name, call := range callPaths {
 		f := newFakeCC(t)
-		ds, pc := NewDatasource(), f.pluginContext("u")
+		ds, pc := NewDatasource(), noCache(f.pluginContext("u"))
 		if err := queryErr(ds, pc, `{}`); err != nil {
 			t.Fatal(err)
 		}
@@ -395,7 +395,7 @@ func TestConcurrentRequestsAreLimited(t *testing.T) {
 		fmt.Fprint(w, `{"response":[]}`)
 	}))
 	defer srv.Close()
-	ds, pc := NewDatasource(), secPC(1, 1, "u", srv.URL, false, map[string]string{"apiToken": "t"})
+	ds, pc := NewDatasource(), noCache(secPC(1, 1, "u", srv.URL, false, map[string]string{"apiToken": "t"}))
 	var wg sync.WaitGroup
 	for range 30 {
 		wg.Go(func() { _ = queryErr(ds, pc, `{}`) })

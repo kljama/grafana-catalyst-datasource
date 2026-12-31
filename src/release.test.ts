@@ -74,6 +74,7 @@ describe('modes in the zip', () => {
     'echo x > dist/img/logo.svg',
     `echo x > dist/${ID}_linux_amd64`,
     `chmod +x dist/${ID}_linux_amd64`,
+    'echo x > dist/go_plugin_build_manifest',
   ].join('\n');
 
   it.each([
@@ -104,10 +105,32 @@ describe('modes in the zip', () => {
     expect(zipModes(join(dir, `${ID}-1.4.0.zip`))).toEqual({
       [`${ID}/`]: '755',
       [`${ID}/${ID}_linux_amd64`]: '755',
+      [`${ID}/go_plugin_build_manifest`]: '644',
       [`${ID}/img/`]: '755',
       [`${ID}/img/logo.svg`]: '644',
       [`${ID}/module.js`]: '644',
       [`${ID}/plugin.json`]: '644',
     });
+  });
+
+  it.each([
+    [`${ID}_linux_amd64`, 'backend for linux/amd64 is missing'],
+    ['go_plugin_build_manifest', 'manifest is missing'],
+  ])('release.yml stops without %s', (file, message) => {
+    const dir = mkdtempSync(join(tmpdir(), 'package-'));
+    const run = () =>
+      execFileSync('bash', ['-e', '-c', `git init -q .\n${build}\nrm dist/${file}\n${stepScript('Package zip')}`], {
+        cwd: dir,
+        env: { NODE_ENV: 'test', PATH: process.env.PATH, GITHUB_REF_NAME: 'v1.4.0', GITHUB_OUTPUT: join(dir, 'output') },
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    let output = '';
+    try {
+      run();
+    } catch (error) {
+      output = (error as { stdout: string }).stdout;
+    }
+    expect(output).toContain(message);
   });
 });

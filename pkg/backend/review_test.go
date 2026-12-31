@@ -201,7 +201,7 @@ func TestRevOK_DisposeCancelNoLeak(t *testing.T) {
 			if i%10 == 5 {
 				inst.Dispose()
 			}
-			dr := inst.query(ctx, backend.DataQuery{RefID: "A", TimeRange: fakeTimeRange, JSON: []byte(`{}`)})
+			dr := inst.query(ctx, backend.DataQuery{RefID: "A", TimeRange: fakeTimeRange, JSON: []byte(`{}`)}, false)
 			if dr.Error != nil && i%3 != 0 {
 				failed.Add(1)
 				t.Logf("query %d: %v", i, dr.Error)

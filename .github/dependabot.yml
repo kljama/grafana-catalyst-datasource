@@ -16,9 +16,6 @@ updates:
     # Wait 5 days before updating to help circumvent supply chain attacks
     cooldown:
       default-days: 5
-      # Exclude plugin-e2e to prevent false positives with canary e2e tests
-      exclude:
-        - "@grafana/plugin-e2e"
     ignore:
       # Majors: the template decides (ESLint, Jest, webpack plugins, Prettier), .nvmrc
       # (@types/node) or the oldest supported Grafana (@grafana/*, react).

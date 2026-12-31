@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
@@ -108,39 +111,19 @@ func (i *dsInstance) olderSiteHealth(ctx context.Context, qm *QueryModel) ([]map
 	if len(types) == 0 {
 		types = StringList{typeArea, typeBuilding}
 	}
-	var all []map[string]any
-	var firstErr error
-	failed, used := 0, 0
-	seen := make(map[string]struct{})
-	for _, siteType := range types {
-		q := *qm
-		siteType = strings.ToUpper(siteType)
-		q.SiteType = StringList{siteType}
-		sites, incomplete, err := i.client.FetchAllSiteHealth(ctx, q, &used)
-		if err != nil {
-			failed++
-			if firstErr == nil {
-				firstErr = err
-			}
-			qm.notices = append(qm.notices, "Sites of type "+siteType+" are missing: "+err.Error())
-			continue
-		}
-		if incomplete {
-			qm.notices = append(qm.notices, "The list of sites of type "+siteType+" is not complete.")
-		}
-		for _, item := range sites {
-			if id := strings.ToLower(strings.TrimSpace(getMapStr(item, "siteId"))); id != "" {
-				if _, exists := seen[id]; exists {
-					continue
-				}
-				seen[id] = struct{}{}
-			}
-			all = append(all, item)
-		}
+	q := *qm // for the read, which can go on after this query
+	if !shouldIncludeSiteHealthTimestamp(q.TimeRange.To.UnixMilli()) {
+		q.TimeRange.To = time.Time{} // the latest data for all pages, also if the read takes long
 	}
-	if failed == len(types) {
-		return nil, firstErr
+	key := readKey{params: apiSiteHealth + " " + strings.Join(types, ",") + "?" + buildSiteHealthParamsFromQuery(q, q.TimeRange.To.UnixMilli(), siteHealthPageSize, 1).Encode()}
+	list, err := i.reads.get(ctx, qm, apiSiteHealth, key, func(ctx context.Context) (rowList, error) {
+		return i.readOlderSiteHealth(ctx, q, types)
+	})
+	if err != nil {
+		return nil, err
 	}
+	all := list.rows
+	qm.notices = append(qm.notices, list.notices...)
 
 	shown := filterSiteHealthData(all, *qm)
 	if len(shown) == 0 && len(all) > 0 && strings.Contains(qm.ParentSiteName, "/") {
@@ -157,11 +140,56 @@ func (i *dsInstance) olderSiteHealth(ctx context.Context, qm *QueryModel) ([]map
 		qm.notices = append(qm.notices, "With these metrics, a selected site shows itself and the sites directly below it, areas and buildings only. A metric of the site health summaries API, for example issueCount, shows all sites below it.")
 	}
 	if slices.ContainsFunc(qm.Metrics, func(m string) bool { return strings.EqualFold(m, "siteHierarchy") }) {
-		if err := i.addPaths(ctx, shown); err != nil {
-			return nil, err
-		}
+		return i.withPaths(ctx, shown)
 	}
 	return shown, nil
+}
+
+// readOlderSiteHealth reads the lists of all types. A list that fails is missing with a
+// notice, but a 429 is an error: it can hit any query, and half of the sites would look
+// like a result to an alert rule.
+func (i *dsInstance) readOlderSiteHealth(ctx context.Context, q QueryModel, types []string) (list rowList, err error) {
+	var firstErr error
+	failed, used := 0, 0
+	seen := make(map[string]struct{})
+	for _, siteType := range types {
+		siteType = strings.ToUpper(siteType)
+		q.SiteType = StringList{siteType}
+		sites, incomplete, err := i.client.FetchAllSiteHealth(ctx, q, &used)
+		if isRefused(err) {
+			return rowList{}, err
+		}
+		if err != nil {
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+			list.notices = append(list.notices, "Sites of type "+siteType+" are missing: "+err.Error())
+			continue
+		}
+		if incomplete {
+			list.notices = append(list.notices, "The list of sites of type "+siteType+" is not complete.")
+		}
+		for _, item := range sites {
+			if id := strings.ToLower(strings.TrimSpace(getMapStr(item, "siteId"))); id != "" {
+				if _, exists := seen[id]; exists {
+					continue
+				}
+				seen[id] = struct{}{}
+			}
+			list.rows = append(list.rows, item)
+		}
+	}
+	if failed == len(types) {
+		return rowList{}, firstErr
+	}
+	return list, nil
+}
+
+// isRefused reports whether Catalyst Center answered with 429.
+func isRefused(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusTooManyRequests
 }
 
 // filterByParentPath filters by a parent site that is given as a path. The rows have the
@@ -180,25 +208,27 @@ func (i *dsInstance) filterByParentPath(ctx context.Context, all []map[string]an
 	return out, nil
 }
 
-// addPaths adds the full path from the site list to rows of the older API. A total has
+// withPaths adds the full path from the site list to rows of the older API. A total has
 // none. Without the list the query is an error, because the column would be empty.
-func (i *dsInstance) addPaths(ctx context.Context, rows []map[string]any) error {
+func (i *dsInstance) withPaths(ctx context.Context, rows []map[string]any) ([]map[string]any, error) {
 	missing := slices.ContainsFunc(rows, func(row map[string]any) bool {
 		return getMapStr(row, "siteHierarchy") == "" && !isTotalName(getMapStr(row, "siteName"))
 	})
 	if !missing {
-		return nil
+		return rows, nil
 	}
 	if err := i.sites.EnsureSoon(ctx); err != nil {
-		return fmt.Errorf("the column siteHierarchy needs the site list: %w", err)
+		return nil, fmt.Errorf("the column siteHierarchy needs the site list: %w", err)
 	}
-	for _, row := range rows {
+	rows = slices.Clone(rows)
+	for n, row := range rows {
 		site, err := i.sites.GetSiteByID(ctx, strings.TrimSpace(getMapStr(row, "siteId")))
 		if err == nil && site.NameHierarchy != "" && getMapStr(row, "siteHierarchy") == "" {
-			row["siteHierarchy"] = site.NameHierarchy
+			rows[n] = maps.Clone(row) // other queries use the same row
+			rows[n]["siteHierarchy"] = site.NameHierarchy
 		}
 	}
-	return nil
+	return rows, nil
 }
 
 // checkNames handles names that several sites or no site of the site list has. The rows

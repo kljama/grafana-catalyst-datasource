@@ -75,7 +75,7 @@ func TestSiteHealth_RateLimit(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(c.name, " ", c.sites), func(t *testing.T) {
 			f := newHealthCC(t, c.sites/5, c.sites-c.sites/5, 0)
-			f.perMinute = 50
+			f.perMinute, f.noCache = 50, true
 			health, issues, err := f.refreshes(t, c.panels)
 			counts := f.take()
 			if health != c.health || issues != c.issues || c.tooMany != (err != nil) {
@@ -235,7 +235,7 @@ func TestSiteHealth_LargestResult(t *testing.T) {
 
 func TestSummaryState_SharesRunningReads(t *testing.T) {
 	c := newHealthCC(t, 10, 40, 0)
-	c.latency = 50 * time.Millisecond
+	c.latency, c.noCache = 50*time.Millisecond, true
 	ds := NewDatasource()
 	to := time.Now()
 	ask := func(ctx context.Context, q string) backend.DataResponse {
@@ -309,7 +309,7 @@ func TestSummaryState_TimeoutAndPanic(t *testing.T) {
 		t.Errorf("deadline: %v", err)
 	}
 	var s summaryState
-	_, err = s.fetch(context.Background(), "k", func(context.Context) ([]map[string]any, error) { panic("x") })
+	_, _, err = s.fetch(context.Background(), "k", func(context.Context) ([]map[string]any, error) { panic("x") })
 	if err == nil || !strings.Contains(err.Error(), "internal error") || len(s.running) != 0 {
 		t.Errorf("panic: %v", err)
 	}
@@ -547,7 +547,7 @@ func TestSummaryState_DoesNotJoinACancelledRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-started; cancel() }()
 	// This read notices the cancellation late.
-	_, err := s.fetch(ctx, "k", func(context.Context) ([]map[string]any, error) {
+	_, _, err := s.fetch(ctx, "k", func(context.Context) ([]map[string]any, error) {
 		close(started)
 		<-stop
 		return nil, context.Canceled
@@ -557,7 +557,7 @@ func TestSummaryState_DoesNotJoinACancelledRead(t *testing.T) {
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	rows, err := s.fetch(ctx, "k", func(context.Context) ([]map[string]any, error) { return []map[string]any{{"siteId": "x"}}, nil })
+	rows, _, err := s.fetch(ctx, "k", func(context.Context) ([]map[string]any, error) { return []map[string]any{{"siteId": "x"}}, nil })
 	if err != nil || len(rows) != 1 {
 		t.Errorf("%d rows, error %v", len(rows), err)
 	}

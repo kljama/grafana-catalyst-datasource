@@ -1,6 +1,6 @@
 # 0018: Saved site health queries keep the older API
 
-Status: accepted (2026-12-31), replaces the choice of the API and the fallback of 0015
+Status: accepted (2026-12-31), replaces the choice of the API and the fallback of 0015; extended by 0019 (panels share finished lists too)
 
 **Context.** 0015 sent every query to siteHealthSummaries whose metrics exist there, and used the older API if that failed. A review before the release found four problems:
 

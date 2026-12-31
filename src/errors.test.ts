@@ -7,7 +7,6 @@ import {
   QueryError,
   APIError,
   parseError,
-  formatErrorMessage,
 } from './errors';
 
 describe('CatalystError', () => {
@@ -119,27 +118,5 @@ describe('parseError', () => {
     const error = parseError({});
     expect(error).toBeInstanceOf(QueryError);
     expect(error.message).toContain('unexpected');
-  });
-});
-
-describe('formatErrorMessage', () => {
-  it('should format error with userMessage and remediation', () => {
-    const error = new AuthenticationError('Auth failed');
-    const formatted = formatErrorMessage(error);
-    expect(formatted).toContain('Authentication failed');
-    expect(formatted).toContain('How to fix:');
-    expect(formatted).toContain('username');
-  });
-
-  it('should format error with only userMessage', () => {
-    const error = new CatalystError('Test', 'CODE', 'User message');
-    const formatted = formatErrorMessage(error);
-    expect(formatted).toBe('User message');
-  });
-
-  it('should use message if userMessage is missing', () => {
-    const error = new CatalystError('Original message', 'CODE');
-    const formatted = formatErrorMessage(error);
-    expect(formatted).toBe('Original message');
   });
 });

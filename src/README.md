@@ -22,17 +22,34 @@ Query **Cisco Catalyst Center** (formerly DNA Center) assurance data directly fr
 - **Automatic Token Management**: The Go backend handles API token acquisition and refresh automatically.
 - **Enhanced Error Handling**: Structured error messages with actionable remediation steps.
 - **Input Validation**: Real-time validation of configuration and query parameters.
-- **Performance Optimization**: In-memory caching with TTL to reduce redundant API calls.
+- **Shared results**: Panels and viewers with the same query share a result for a short time, which saves requests to Catalyst Center.
 - **Structured Logging**: Configurable log levels for better debugging and monitoring.
 - **Inline Help**: Contextual tooltips for all configuration fields.
-- **Comprehensive Testing**: 82+ unit tests covering all critical functionality.
 
 ---
 
 ## Requirements
 
 - Grafana **v12.1.0+**
-- Cisco Catalyst Center with API access and network reachability from the Grafana instance.
+- Cisco Catalyst Center **3.1.6+** with API access and network reachability from the Grafana instance.
+- A Grafana server on **linux/amd64**. The backend is not built for other systems.
+
+---
+
+## Installation
+
+The plugin is not signed, so Grafana loads it only if you allow it.
+
+1. Download the zip and its `.sha256` file from the [releases](https://github.com/kljama/grafana-catalyst-datasource/releases) and compare them: `sha256sum -c grafana-catalyst-datasource-<version>.zip.sha256`.
+2. Extract the zip into the plugin directory of Grafana, usually `/var/lib/grafana/plugins`.
+3. Allow the plugin in `grafana.ini`, or with the environment variable `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=grafana-catalyst-datasource`:
+
+   ```ini
+   [plugins]
+   allow_loading_unsigned_plugins = grafana-catalyst-datasource
+   ```
+
+4. Restart Grafana.
 
 ---
 
@@ -47,6 +64,7 @@ Set up the datasource by providing the following:
   - **API Token (Optional)**: Use a pre-issued token to bypass username/password login.
 - **Verify with CA certificate**, **CA certificate**, **TLS server name**: For a certificate from a private CA. The factory certificate of Catalyst Center needs both the CA certificate and the server name, usually `dragonfly-kong-frontend`, because it comes from a private CA and does not contain the address of the appliance. With only one of the two, the check fails.
 - **Skip TLS Verification**: Turns the certificate check off. Anyone on the network path can then read the credentials. Use it for tests only.
+- **Share results for**: How long panels with the same query share a result, 0 to 300 seconds. Default 30, 0 turns it off. See [Request limit](#request-limit).
 
 Provisioning example:
 
@@ -60,6 +78,7 @@ datasources:
       baseUrl: https://catalyst.example.com
       tlsAuthWithCACert: true
       serverName: dragonfly-kong-frontend
+      cacheSeconds: 30 # optional
     secureJsonData:
       username: $CATALYST_USER
       password: $CATALYST_PASSWORD
@@ -73,6 +92,18 @@ Use a Catalyst Center account with read-only rights. Everyone who can query the 
 Click **Save & test** to confirm connectivity.
 
 Grafana caches data source settings for up to 5 seconds. If you edit a data source that is in use, wait 5 seconds and click **Save & test** again: the first test can still check the old address. If you changed the password in Catalyst Center only, wait 10 seconds after the last test, because tests share one login. When you change the address and the password together, the new password can reach the old address during this time. To avoid that, create a new data source for the new address.
+
+---
+
+## Request limit
+
+Catalyst Center refuses requests with 429 when there are too many. A query then waits once if Catalyst Center asks for at most 10 seconds, otherwise it is an error.
+
+- **Panels share results.** A panel gets the result of another panel or viewer with the same query if it was read at most 30 seconds before ("Share results for"). If Catalyst Center answers slowly, the data can be older when it arrives. A notice on the panel names the age. Failed and incomplete results are not kept.
+- **Alert rules do not use these results.** Only site health summaries that a panel is reading at the same moment are read once for both.
+- **At the limit, panels and alert rules can fail.** The plugin does not know the limit, and alert rules have no priority. If a rule must not fail, keep the requests of all dashboards and rules together below the limit, and choose in the rule what happens on an error.
+
+To need fewer requests: select sites or one site type, use a lower limit for issues, refresh less often, and avoid metrics of the site health summaries API on large systems (1 request per 20 sites).
 
 ---
 
@@ -171,6 +202,8 @@ Common messages:
 - **a site ID of the query contains the wildcard \***: Use complete site IDs, or no site for all sites.
 - **did not return the complete list of sites**, **returned no X for any site**: The answer of the site health summaries API was not complete. The query is an error, so that an alert rule does not work with missing values. Try again later.
 - **returned 404 Not Found: check the base URL**: The server does not have this API at the configured address. A path in the base URL must be the prefix of a reverse proxy.
+- **rate limit reached**: See [Request limit](#request-limit).
+- **This data is up to N seconds old**: A notice, no error. Another panel or viewer has read the same data. See [Request limit](#request-limit).
 - **selected sites are not in the site list**: The sites were deleted, or the query has a text that is not a site ID.
 - **no API of Catalyst Center has both**: See [Site Health Endpoint](#site-health-endpoint).
 - **the query needs N sites from the site health summaries API**: Select sites or one site type, or use only metrics of the older API.
