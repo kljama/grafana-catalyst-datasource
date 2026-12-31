@@ -21,8 +21,9 @@ Saved site health panels and alert rules keep their rows, columns and values, wi
 Changes for other panels:
 
 - **The site type** was a free text. Area and building stay as they are, and the text `BUILDING, AREA`, which Catalyst Center refused, now means both. Another text is an error of the plugin; before, Catalyst Center refused it.
-- **Panels with a multi-value variable or "All" show other rows,** because these variables now filter:
-  - Site and priority variables with several values: the panel was empty (site) or showed all priorities, and now shows the selection.
+- **Panels with variables show other rows,** because these variables now filter:
+  - Site variables with several values or "All": the panel was empty and now shows the selection.
+  - Variables in Priority, Status, Site Type and Issue Type of hand-written queries were not replaced. A priority or status variable did not filter, so the panel showed all; it now shows the selection.
   - `$device` and `$mac` from the variable queries `devices` and `macs`: the variable was empty, so the panel showed **all** issues. It now shows only those of the selected devices, which are **fewer**.
 - **The variable `sites` returns all sites**, not only those with recent issues. Its text is now the full path; the value is still the ID. A regular expression on the text may need a change. A panel or row that is repeated over this variable is repeated for every site: use a search text or select sites, because each repetition sends its own requests.
 - **A query whose filters need more than 6,900 bytes** is an error before it is sent. A gateway of Catalyst Center refused such requests at about 7 KB.
