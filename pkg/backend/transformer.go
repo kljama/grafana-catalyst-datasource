@@ -158,15 +158,17 @@ func SiteHealthResponseToDataFrame(
 	refID string,
 	selectedMetrics []string,
 ) (*data.Frame, error) {
-	return siteHealthFrame(allSiteHealthData, refID, selectedMetrics, func(metric string) string { return metric })
+	return siteHealthFrame(allSiteHealthData, refID, selectedMetrics, func(metric string) string { return metric }, getMetricValue)
 }
 
-// siteHealthFrame builds the frame. keyOf returns the field of the rows for a column.
+// siteHealthFrame builds the frame. keyOf returns the field of the rows for a column, and
+// valueOf the value of that field in a row.
 func siteHealthFrame(
 	allSiteHealthData []map[string]any,
 	refID string,
 	selectedMetrics []string,
 	keyOf func(metric string) string,
+	valueOf func(row map[string]any, key string) (any, bool),
 ) (*data.Frame, error) {
 	// Handle empty data case
 	if len(allSiteHealthData) == 0 {
@@ -226,7 +228,7 @@ func siteHealthFrame(
 	// Helper to determine field type by inspecting all data items
 	inferMetricType := func(key string) data.FieldType {
 		for _, item := range allSiteHealthData {
-			val, exists := getMetricValue(item, key)
+			val, exists := valueOf(item, key)
 			if !exists || val == nil {
 				continue
 			}
@@ -261,7 +263,7 @@ func siteHealthFrame(
 	// Populate the frame rows
 	for _, item := range allSiteHealthData {
 		for i, field := range frame.Fields {
-			value, exists := getMetricValue(item, keys[i])
+			value, exists := valueOf(item, keys[i])
 			if !exists || value == nil {
 				field.Append(nil)
 				continue

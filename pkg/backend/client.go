@@ -57,6 +57,9 @@ type pageQuery[T any] struct {
 	// holds already (used). A successful read adds its items to used.
 	maxMemory int
 	used      *int
+	// strict: null instead of a list is an error, and a list with fewer items than
+	// page.count says is incomplete.
+	strict bool
 }
 
 // fetchPages reads a paged list (offset from 1). incomplete reports that the
@@ -90,6 +93,9 @@ func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []
 		if err != nil {
 			return nil, false, err
 		}
+		if q.strict && p.null {
+			return nil, false, &apiError{api: q.api, msg: "did not return a list of sites"}
+		}
 		if total += p.memory; total > q.maxMemory {
 			return nil, false, tooLargeError(q.api)
 		}
@@ -119,7 +125,7 @@ func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []
 		}
 		items = append(items, fresh...)
 		if !full { // a short page is the last one
-			return items, false, nil
+			return items, q.strict && float64(offset-1+len(p.items)) < p.count, nil
 		}
 		if q.maxItems > 0 && len(items) >= q.maxItems {
 			return items, true, nil
@@ -135,6 +141,8 @@ type page[T any] struct {
 	items  []T
 	memory int               // estimated size of items in memory
 	hash   [sha256.Size]byte // of the elements as received
+	null   bool              // null instead of a list
+	count  float64           // page.count, the items of all pages; 0 if unknown
 }
 
 // itemDecoder decodes one JSON object of a list and estimates the memory that the
@@ -205,6 +213,14 @@ func (d *listDecoder[T]) envelope() error {
 		if err != nil {
 			return err
 		}
+		if name == "page" {
+			var info pageInfo
+			if err := d.dec.Decode(&info); err != nil {
+				return err
+			}
+			d.page.count = info.count
+			continue
+		}
 		if s, _ := name.(string); found || !strings.EqualFold(s, "response") {
 			if err := d.dec.Decode(&ignored{}); err != nil {
 				return err
@@ -217,7 +233,8 @@ func (d *listDecoder[T]) envelope() error {
 			return err
 		}
 		switch value {
-		case nil: // null: an empty list
+		case nil: // an empty list, except for strict queries
+			d.page.null = true
 		case json.Delim('['):
 			if err := d.elements(); err != nil {
 				return err
@@ -264,6 +281,19 @@ func (d *listDecoder[T]) elements() error {
 type ignored struct{}
 
 func (*ignored) UnmarshalJSON([]byte) error { return nil }
+
+// pageInfo is the object "page" of an answer. Anything unexpected in it is ignored.
+type pageInfo struct{ count float64 }
+
+func (p *pageInfo) UnmarshalJSON(b []byte) error {
+	var v struct {
+		Count float64 `json:"count"`
+	}
+	if json.Unmarshal(b, &v) == nil {
+		p.count = v.Count
+	}
+	return nil
+}
 
 // scalar keeps a string, number or boolean. Lists and objects become nil: no
 // column can show them, and they would need the most memory.
@@ -406,6 +436,7 @@ func (c *Client) FetchHealthSummaries(ctx context.Context, filter url.Values) (r
 		key:       func(it map[string]any) string { return getMapStr(it, "siteId") },
 		maxMemory: maxRowBytes,
 		used:      new(int),
+		strict:    true,
 	})
 }
 

@@ -441,6 +441,149 @@ func TestSiteHealth_PathColumnOfOlderAPI(t *testing.T) {
 	}
 }
 
+// summariesServer answers siteHealthSummaries with body and has no site list.
+func summariesServer(t *testing.T, body func(offset int) string) backend.PluginContext {
+	srv := revServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/siteHealthSummaries") {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		var offset int
+		_, _ = fmt.Sscan(r.URL.Query().Get("offset"), &offset)
+		_, _ = fmt.Fprint(w, body(offset))
+	})
+	return secPC(1, 1, "u", srv.URL, false, tokenOnly)
+}
+
+// summaryRows returns n rows, the first one with the number from.
+func summaryRows(from, n int, fields string) string {
+	var out []string
+	for i := from; i < from+n; i++ {
+		out = append(out, fmt.Sprintf(`{"id":%q,"siteHierarchy":"Global/B%d","siteHierarchyId":"%s/%s","siteType":"building"%s}`, fakeUUID(i), i, fakeUUID(1), fakeUUID(i), fields))
+	}
+	return strings.Join(out, ",")
+}
+
+// An answer with status 200 that is not the full truth is an error (ADR-0018): alert rules
+// do not see notices.
+func TestSiteHealth_IncompleteAnswerIsAnError(t *testing.T) {
+	const p1 = `,"p1IssueCount":1`
+	rows := func(n int, fields, more string) func(int) string {
+		return func(offset int) string {
+			return `{"response":[` + summaryRows(100+offset, n, fields) + `]` + more + `}`
+		}
+	}
+	// 20 rows on the first page, then last.
+	twoPages := func(last int, more string) func(int) string {
+		return func(offset int) string {
+			if offset == 1 {
+				return rows(20, p1, more)(offset)
+			}
+			return rows(last, p1, more)(offset)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		metrics string
+		body    func(offset int) string
+		rows    int
+		err     string
+	}{
+		{"null instead of a list", `"p1IssueCount"`, func(int) string { return `{"response":null}` }, 0, "did not return a list of sites"},
+		{"empty, but more sites", `"p1IssueCount"`, rows(0, "", `,"page":{"count":60}`), 0, "complete list"},
+		{"short first page", `"p1IssueCount"`, rows(10, p1, `,"page":{"limit":10,"count":60}`), 0, "complete list"},
+		{"short last page", `"p1IssueCount"`, twoPages(5, `,"page":{"count":26}`), 0, "complete list"},
+		{"empty last page", `"p1IssueCount"`, twoPages(0, `,"page":{"count":60}`), 0, "complete list"},
+		{"page before the list", `"p1IssueCount"`, func(int) string { return `{"page":{"count":2},"response":[` + summaryRows(100, 1, p1) + `]}` }, 0, "complete list"},
+		{"metric in no row", `"clientCount","p1IssueCount"`, rows(3, `,"clientCount":1`, ``), 0, "returned no p1IssueCount"},
+		{"other name of a metric in no row", `"p1IssueCount","numberOfClients"`, rows(3, p1+`,"wiredClientCount":4`, ``), 0, "returned no numberOfClients"},
+		{"error object in the list", `"p1IssueCount"`, func(int) string { return `{"response":[{"errorCode":5000}]}` }, 0, "returned no p1IssueCount"},
+
+		{"complete", `"p1IssueCount"`, twoPages(5, `,"page":{"count":25}`), 25, ""},
+		{"count of the page only", `"p1IssueCount"`, twoPages(5, `,"page":{"count":5}`), 25, ""},
+		{"no count", `"p1IssueCount"`, twoPages(5, ``), 25, ""},
+		{"count is no number", `"p1IssueCount"`, rows(3, p1, `,"page":{"count":"many"}`), 3, ""},
+		{"page is no object", `"p1IssueCount"`, rows(3, p1, `,"page":[1]`), 3, ""},
+		{"no sites", `"p1IssueCount"`, rows(0, "", `,"page":{"count":0}`), 0, ""},
+		{"null", `"p1IssueCount"`, rows(3, `,"p1IssueCount":null`, ``), 3, ""},
+		{"null next to similar values", `"p1IssueCount","clientCount"`, rows(3, p1+`,"clientCount":null,"wiredClientCount":4`, ``), 3, ""},
+		// As the specification has it for areas and floors.
+		{"null coordinates", `"p1IssueCount","LATITUDE"`, rows(3, p1+`,"latitude":null`, ``), 3, ""},
+	} {
+		dr := secQuery(context.Background(), NewDatasource(), summariesServer(t, c.body), `{"queryType":"siteHealth","metrics":[`+c.metrics+`]}`)
+		if c.err != "" {
+			if dr.Error == nil || len(dr.Frames) > 0 || dr.Status != backend.StatusBadGateway || !strings.Contains(dr.Error.Error(), c.err) {
+				t.Errorf("%s: %d rows, error %v; want %q", c.name, frameRows(dr), dr.Error, c.err)
+			}
+			continue
+		}
+		if dr.Error != nil || frameRows(dr) != c.rows {
+			t.Errorf("%s: %d rows, error %v; want %d", c.name, frameRows(dr), dr.Error, c.rows)
+			continue
+		}
+		if strings.HasPrefix(c.name, "null") {
+			names := columnNames(dr)
+			if name := names[len(names)-1]; !isEmptyColumn(dr.Frames[0], name) {
+				t.Errorf("%s: %s has values", c.name, name)
+			}
+		}
+	}
+}
+
+// A server that repeats a page never says that the list ends.
+func TestSiteHealth_RepeatedPageIsAnError(t *testing.T) {
+	pc := summariesServer(t, func(int) string { return `{"response":[` + summaryRows(100, 20, `,"p1IssueCount":1`) + `]}` })
+	dr := secQuery(context.Background(), NewDatasource(), pc, `{"queryType":"siteHealth","metrics":["p1IssueCount"]}`)
+	if dr.Error == nil || len(dr.Frames) > 0 || !strings.Contains(dr.Error.Error(), "complete list") {
+		t.Errorf("%d rows, error %v", frameRows(dr), dr.Error)
+	}
+}
+
+// A new caller must not wait for a read that was cancelled because its callers left.
+func TestSummaryState_DoesNotJoinACancelledRead(t *testing.T) {
+	var s summaryState
+	started, stop := make(chan struct{}), make(chan struct{})
+	defer close(stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; cancel() }()
+	// This read notices the cancellation late.
+	_, err := s.fetch(ctx, "k", func(context.Context) ([]map[string]any, error) {
+		close(started)
+		<-stop
+		return nil, context.Canceled
+	})
+	if err == nil {
+		t.Fatal("the caller that left got no error")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rows, err := s.fetch(ctx, "k", func(context.Context) ([]map[string]any, error) { return []map[string]any{{"siteId": "x"}}, nil })
+	if err != nil || len(rows) != 1 {
+		t.Errorf("%d rows, error %v", len(rows), err)
+	}
+}
+
+// "*" selects no site, as with the older API (TestFilters_StarOf150).
+func TestSiteHealth_StarWithSummaries(t *testing.T) {
+	c := newSavedCC(t)
+	for q, want := range map[string]int{
+		`"siteId":["*"]`:                             0,
+		`"siteId":["*"],"siteName":["*"]`:            -1, // an error: no such name
+		`"siteId":["*"],"siteName":["HQ"]`:           2,
+		`"siteId":["` + fakeUUID(4) + `","*"]`:       1,
+		`"siteId":["*","` + fakeUUID(3) + `"]`:       2, // Wien and its HQ
+		`"siteName":["*"]`:                           -1,
+		`"siteId":["*"],"parentSiteName":"Graz"`:     0,
+		`"parentSiteName":"*"`:                       0,
+		`"siteId":["*"],"siteType":["floor","area"]`: 0,
+	} {
+		dr := c.ask(NewDatasource(), newHealth+`,`+q+`}`)
+		if (dr.Error != nil) != (want < 0) || frameRows(dr) != max(want, 0) {
+			t.Errorf("%s: %d rows, error %v; want %d", q, frameRows(dr), dr.Error, want)
+		}
+	}
+}
+
 // F12: the frame says which API answered.
 func TestSiteHealth_FrameNamesTheAPI(t *testing.T) {
 	c := newHealthCC(t, 1, 1, 0)

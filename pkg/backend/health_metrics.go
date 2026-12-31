@@ -102,6 +102,30 @@ func init() {
 func isSummaryMetric(name string) bool    { return toSummaryField[strings.ToLower(name)] != "" }
 func isSiteHealthMetric(name string) bool { return toHealthField[strings.ToLower(name)] != "" }
 
+// summaryValue returns a value of a row of siteHealthSummaries. For the fields of this API
+// it does not look for similar ones, as getMetricValue does: null stays null.
+func summaryValue(row map[string]any, key string) (any, bool) {
+	if isSummaryMetric(key) {
+		return row[key], row[key] != nil
+	}
+	return getMetricValue(row, key)
+}
+
+// checkSummaryFields returns an error if a selected metric of this API is in no row, not
+// even as null. An empty column would silence an alert rule.
+func checkSummaryFields(rows []map[string]any, metrics []string) error {
+	for _, m := range metrics {
+		field := toSummaryField[strings.ToLower(m)]
+		if len(rows) == 0 || field == "" {
+			continue
+		}
+		if !slices.ContainsFunc(rows, func(row map[string]any) bool { _, ok := row[field]; return ok }) {
+			return &apiError{api: apiHealthSummaries, msg: "returned no " + m + " for any site"}
+		}
+	}
+	return nil
+}
+
 // summaryDecoder decodes rows of siteHealthSummaries and adds the site columns of the older
 // API.
 func summaryDecoder() itemDecoder[map[string]any] {

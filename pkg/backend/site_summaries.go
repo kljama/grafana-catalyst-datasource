@@ -185,6 +185,13 @@ func (i *dsInstance) healthSummaries(ctx context.Context, qm *QueryModel) ([]map
 		}
 		return !parentMatches(row, qm)
 	})
+	checked := rows
+	if len(rows) == 0 {
+		checked = all
+	}
+	if err := checkSummaryFields(checked, qm.Metrics); err != nil {
+		return nil, err
+	}
 	return rows, checkNames(qm, rows, rows, unresolved, rowMatchesName)
 }
 

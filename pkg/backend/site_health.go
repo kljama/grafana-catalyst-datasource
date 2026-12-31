@@ -234,9 +234,9 @@ func checkNames(qm *QueryModel, all, shown []map[string]any, unresolved map[stri
 // healthFrame builds the result. Columns have the names of the query. A name that no API
 // has stays an empty column, with a notice: no other value takes its place.
 func healthFrame(rows []map[string]any, refID string, qm *QueryModel, api string) (*data.Frame, error) {
-	fieldOf, metrics := toHealthField, []string(qm.Metrics)
+	fieldOf, metrics, valueOf := toHealthField, []string(qm.Metrics), getMetricValue
 	if api == apiHealthSummaries {
-		fieldOf = toSummaryField
+		fieldOf, valueOf = toSummaryField, summaryValue
 		if len(metrics) == 0 {
 			metrics = allSummaryColumns
 		}
@@ -251,7 +251,7 @@ func healthFrame(rows []map[string]any, refID string, qm *QueryModel, api string
 		}
 		return metric
 	}
-	frame, err := siteHealthFrame(rows, refID, metrics, keyOf)
+	frame, err := siteHealthFrame(rows, refID, metrics, keyOf, valueOf)
 	if err != nil {
 		return nil, err
 	}
