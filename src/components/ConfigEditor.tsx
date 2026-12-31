@@ -6,7 +6,11 @@ import type { DataSourcePluginOptionsEditorProps, SelectableValue } from '@grafa
 import { Alert, Field, Input, SecretInput, SecretTextArea, Switch, Select } from '@grafana/ui';
 import type { CatalystJsonData, CatalystSecureJsonData } from '../types';
 import { HelpTooltip } from './HelpTooltip';
-import { hasUserinfo, isPlainHttp, validateConfig } from '../validation';
+import { DEFAULT_CACHE_SECONDS, hasUserinfo, isPlainHttp, MAX_CACHE_SECONDS, validateConfig } from '../validation';
+
+// toNumber: value of a number input; an empty one removes the setting
+const toNumber = (e: ChangeEvent<HTMLInputElement>) =>
+  e.currentTarget.value.trim() === '' ? undefined : Number(e.currentTarget.value);
 
 // firstError: message for the first problem of the config, or undefined if it is valid
 const firstError = (config: CatalystJsonData) => validateConfig(config).errors[0];
@@ -145,7 +149,7 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
             Catalyst Base URL
             <HelpTooltip
               content="The base URL of your Cisco Catalyst Center instance. Include any proxy prefixes. Example: https://catalyst.example.com"
-              link="https://github.com/kljama/grafana-catalyst-datasource#configuration"
+              link="https://github.com/kljama/grafana-catalyst-datasource/blob/main/src/README.md#configuration"
             />
           </span>
         }
@@ -287,6 +291,25 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
           onReset={onResetToken}
           placeholder="(optional) Paste X-Auth-Token"
           width={40}
+        />
+      </Field>
+
+      {/* Shared results (ADR-0019) */}
+      <Field
+        label="Share results for"
+        description="Panels and viewers with the same query share a result for this time. 0: every panel asks Catalyst Center. Alert rules always ask."
+        invalid={validationError?.includes('Share results for')}
+      >
+        <Input
+          id="catalyst-cache-seconds"
+          type="number"
+          min={0}
+          max={MAX_CACHE_SECONDS}
+          value={jsonData?.cacheSeconds ?? ''}
+          onChange={(e: ChangeEvent<HTMLInputElement>) => setJson({ cacheSeconds: toNumber(e) })}
+          placeholder={String(DEFAULT_CACHE_SECONDS)}
+          suffix="seconds"
+          width={20}
         />
       </Field>
     </div>

@@ -50,6 +50,35 @@ describe('ConfigEditor', () => {
     jest.clearAllMocks();
   });
 
+  describe('Request settings', () => {
+    const withJson = (jsonData: CatalystJsonData) => ({ ...defaultProps, options: { ...defaultProps.options, jsonData } });
+
+    const label = /^Share results for/;
+
+    it('shares for 30 seconds by default', () => {
+      render(<ConfigEditor {...withJson({ baseUrl: 'https://cc' })} />);
+      expect(screen.getByLabelText(label)).toHaveValue(null);
+      expect(screen.getByPlaceholderText('30')).toBeInTheDocument();
+    });
+
+    it.each([0, 60])('%s is saved as a number, and removed if it is empty', (value) => {
+      const { rerender } = render(<ConfigEditor {...withJson({ baseUrl: 'https://cc' })} />);
+      fireEvent.change(screen.getByLabelText(label), { target: { value: String(value) } });
+      const saved = mockOnOptionsChange.mock.lastCall[0].jsonData;
+      expect(saved).toEqual({ baseUrl: 'https://cc', cacheSeconds: value });
+
+      rerender(<ConfigEditor {...withJson(saved)} />);
+      expect(screen.getByLabelText(label)).toHaveValue(value);
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '' } });
+      expect(mockOnOptionsChange.mock.lastCall[0].jsonData.cacheSeconds).toBeUndefined();
+    });
+
+    it('shows an error for a value that the backend refuses', () => {
+      render(<ConfigEditor {...withJson({ baseUrl: 'https://cc', cacheSeconds: 301 })} />);
+      expect(screen.getByText('Share results for must be a whole number from 0 to 300')).toBeInTheDocument();
+    });
+  });
+
   describe('Rendering', () => {
     it('should render without crashing', () => {
       render(<ConfigEditor {...defaultProps} />);
