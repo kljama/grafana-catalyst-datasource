@@ -12,7 +12,7 @@ import (
 // readCache lets the panels of one data source share the lists that they read (ADR-0019).
 // A query with the header of the alerting does not use it.
 type readCache struct {
-	maxAge time.Duration // from the start of a read; 0: nothing is shared
+	maxAge time.Duration // from the start of a read until a query asks; 0: nothing is shared
 
 	mu     sync.Mutex
 	reads  []*sharedRead // oldest first
@@ -25,8 +25,9 @@ const (
 	maxCacheBytes    = 32 << 20 // estimated, per data source
 	maxCachedReads   = 200
 
-	// A query relies on the running read of another one until that read is this old. Then it
-	// also reads itself: the other read can hang.
+	// A query uses the running read of another one only if that read is at most this old when
+	// the query asks. When the read gets older, the query also reads itself: the other read
+	// can hang. The first result counts.
 	joinTime = 5 * time.Second
 
 	// A range that ends within this time before now moves on with every refresh.
@@ -108,6 +109,13 @@ func (c *readCache) get(ctx context.Context, qm *QueryModel, api string, key rea
 	var alone <-chan time.Time
 	r, isNew := c.join(ctx, key, read)
 	defer c.leave(r)
+	result := func() (rowList, error) { // of the own read
+		// The other read began earlier: at the deadline, it can have a part when this has none.
+		if own != r && errors.Is(own.err, context.DeadlineExceeded) && r.isDone() && r.err == nil {
+			return use(r), nil
+		}
+		return use(own), own.err
+	}
 	if isNew {
 		own, ownDone = r, r.done
 	} else if otherDone = r.done; !r.isDone() {
@@ -116,15 +124,25 @@ func (c *readCache) get(ctx context.Context, qm *QueryModel, api string, key rea
 	for {
 		select {
 		case <-ownDone:
-			return use(own), own.err
+			return result()
 		case <-otherDone:
-			if r.complete() && time.Since(r.list.started) <= c.maxAge {
+			// Its age does not matter any more: it was young enough when this query asked.
+			if r.complete() {
 				return use(r), nil
 			}
 			otherDone = nil
 		case <-alone:
 		case <-ctx.Done():
-			return rowList{}, &apiError{api: api, msg: "did not answer in time", cause: ctx.Err(), unsent: true}
+			if err := ctx.Err(); own == nil || !errors.Is(err, context.DeadlineExceeded) {
+				msg := "did not answer in time"
+				if errors.Is(err, context.Canceled) {
+					msg = "request was cancelled"
+				}
+				return rowList{}, &apiError{api: api, msg: msg, cause: err, unsent: true}
+			}
+			// The own read has the same deadline, so it ends now, maybe with a part of the list.
+			<-ownDone
+			return result()
 		}
 		if own == nil {
 			own = c.start(ctx, key, read)
@@ -141,7 +159,9 @@ func (c *readCache) join(ctx context.Context, key readKey, read func(context.Con
 	now := time.Now()
 	for _, o := range slices.Backward(c.reads) {
 		// A finished list is better than a running read.
-		if done := o.isDone(); (done || r == nil && now.Sub(o.started) < min(joinTime, c.maxAge)) && o.matches(key, now, c.maxAge) {
+		done := o.isDone()
+		usable := done && now.Sub(o.list.started) <= c.maxAge || !done && r == nil && now.Sub(o.started) <= min(joinTime, c.maxAge)
+		if usable && o.matches(key, now, c.maxAge) {
 			if r = o; done {
 				break
 			}

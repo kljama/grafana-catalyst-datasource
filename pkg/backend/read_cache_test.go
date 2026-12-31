@@ -223,13 +223,14 @@ func TestReadCache_RuleNextToARunningPanel(t *testing.T) {
 	}
 }
 
-// Data of another query is never older than cacheSeconds when the panel gets it, counted from
-// the first request, and the notice does not say less than its age (F9).
+// The read of a shared list began at most cacheSeconds before the panel asked, and at most 5
+// seconds if it was still running then (ADR-0019). The notice shows the age when the panel gets
+// the list. No panel waits longer than for its own read.
 func TestReadCache_AgeWhenThePanelGetsIt(t *testing.T) {
-	shared := 0
+	finished, running := 0, 0
 	for _, latency := range []time.Duration{10 * time.Millisecond, time.Second, 4 * time.Second, 9 * time.Second} {
 		for _, seconds := range []int{1, 10, 30} {
-			for later := time.Duration(0); later <= 45*time.Second; later += 1500 * time.Millisecond {
+			for later := time.Duration(0); later <= 45*time.Second; later += 500 * time.Millisecond {
 				synctest.Test(t, func(t *testing.T) {
 					c := newLoadCC(1, 1, 200, 0)
 					c.latency = latency
@@ -243,20 +244,26 @@ func TestReadCache_AgeWhenThePanelGetsIt(t *testing.T) {
 					if dr.Error != nil {
 						t.Fatal(dr.Error)
 					}
-					age, took := time.Since(readAt(dr)), time.Since(start)
+					age, took, asked := time.Since(readAt(dr)), time.Since(start), start.Sub(readAt(dr)).Truncate(time.Millisecond)
 					name := fmt.Sprintf("%s per answer, %d s, asked after %s: got it after %s, %s old", latency, seconds, later, took, age)
-					if took > 4*latency+joinTime {
-						t.Errorf("%s: too late", name)
+					if took > 4*latency {
+						t.Errorf("%s: later than without the other panel", name)
 					}
-					if start.Sub(readAt(dr)) < time.Second {
+					if asked < time.Second {
 						if frameHasNotice(dr, "seconds old") {
 							t.Errorf("%s: a notice about fresh data", name)
 						}
 						return
 					}
-					shared++
-					if age > time.Duration(seconds)*time.Second+time.Millisecond {
-						t.Errorf("%s: too old", name)
+					most := time.Duration(seconds) * time.Second
+					if took == 0 {
+						finished++
+					} else {
+						running++
+						most = min(most, joinTime)
+					}
+					if asked > most {
+						t.Errorf("%s: the read began %s before the panel asked, want at most %s", name, asked, most)
 					}
 					if !frameHasNotice(dr, fmt.Sprintf("up to %d seconds old", int((age-time.Millisecond)/time.Second)+1)) {
 						t.Errorf("%s: notices %+v", name, dr.Frames[0].Meta)
@@ -265,8 +272,141 @@ func TestReadCache_AgeWhenThePanelGetsIt(t *testing.T) {
 			}
 		}
 	}
-	if shared < 50 {
-		t.Errorf("only %d shared lists: the test checks nothing", shared)
+	if finished < 50 || running < 20 {
+		t.Errorf("only %d finished and %d running reads were shared: the test checks nothing", finished, running)
+	}
+}
+
+// F2 and F3 of review 6: with slow reads, no viewer waits longer or gets less than without
+// sharing, whatever the others do.
+func TestReadCache_SlowReads(t *testing.T) {
+	const ms = time.Millisecond
+	type answer struct {
+		rows   int
+		notice bool
+		err    string
+		took   time.Duration
+	}
+	for _, c := range []struct {
+		q        string
+		settings string
+		latency  time.Duration
+		viewers  int
+		leaves   time.Duration // the first viewer, 0: stays
+	}{
+		{`{"limit":1000}`, "", 300 * ms, 4, 0},
+		{`{"limit":1000}`, "", 700 * ms, 4, 0},
+		{`{"limit":1000}`, "", 800 * ms, 2, 0},
+		{`{"limit":1000}`, "", 800 * ms, 4, 0},
+		{`{"limit":1000}`, "", 2000 * ms, 4, 0},
+		{`{"limit":1000}`, "", 2900 * ms, 2, 0},
+		{`{"limit":1000}`, "", 2900 * ms, 4, 0},
+		{`{"limit":1000}`, `,"cacheSeconds":1`, 800 * ms, 4, 0},
+		{`{"limit":1000}`, `,"cacheSeconds":5`, 800 * ms, 4, 0},
+		{`{"limit":1000}`, `,"cacheSeconds":300`, 800 * ms, 4, 0},
+		{`{"limit":1000}`, "", 800 * ms, 3, 6 * time.Second},
+		{`{"limit":1000}`, "", 2900 * ms, 3, 6 * time.Second},
+		{`{"queryType":"siteHealth"}`, "", 500 * ms, 4, 0},
+		{`{"queryType":"siteHealth"}`, "", 1500 * ms, 4, 0},
+		{`{"queryType":"siteHealth"}`, "", 2500 * ms, 2, 0},
+		{`{"queryType":"siteHealth"}`, "", 11000 * ms, 2, 0}, // half of it at the deadline
+	} {
+		run := func(settings string) (all []answer, sent int) {
+			synctest.Test(t, func(t *testing.T) {
+				cc := newLoadCC(100, 400, 1000, 0)
+				cc.latency = c.latency
+				ds := cc.datasource(t, settings)
+				_, _ = ds.im.(loadManager).inst.client.tokens.Get(context.Background())
+				all = make([]answer, c.viewers)
+				var wg sync.WaitGroup
+				for v := range all {
+					wg.Go(func() {
+						time.Sleep(time.Duration(v) * 300 * ms)
+						ctx, cancel := context.WithCancel(context.Background())
+						defer cancel()
+						if v == 0 && c.leaves > 0 {
+							time.AfterFunc(c.leaves, cancel)
+						}
+						start := time.Now()
+						dr := loadQuery(ctx, ds, c.q, false)
+						all[v] = answer{frameRows(dr), frameHasNotice(dr, "are missing"), fmt.Sprint(dr.Error), time.Since(start)}
+					})
+				}
+				wg.Wait()
+				sent = cc.sent
+				time.Sleep(5 * time.Minute) // synctest fails if a read is left
+			})
+			return all, sent
+		}
+		alone, most := run(`,"cacheSeconds":0`)
+		got, sent := run(c.settings)
+		for v := range got {
+			g, a := got[v], alone[v]
+			if g.took > a.took || g.rows != a.rows || g.notice != a.notice || g.err != a.err {
+				t.Errorf("%s%s, %s per answer, viewer %d of %d: %+v, without sharing %+v", c.q, c.settings, c.latency, v+1, c.viewers, g, a)
+			}
+		}
+		if t.Logf("%s%s, %s per answer, %d viewers, the first leaves after %s: %d requests, without sharing %d", c.q, c.settings, c.latency, c.viewers, c.leaves, sent, most); c.leaves == 0 && sent > most {
+			t.Errorf("%s%s, %s per answer: %d requests, without sharing %d", c.q, c.settings, c.latency, sent, most)
+		}
+	}
+}
+
+// F3 of review 6: at the deadline of 2 minutes, a panel gets the part of the older site health
+// that was read, with a notice, as without sharing. This does not depend on chance.
+func TestReadCache_PartAtTheDeadline(t *testing.T) {
+	for name, c := range map[string]struct {
+		areas    int
+		areaPage time.Duration // per answer; no building arrives in time
+		want     int           // rows
+	}{
+		"areas are fast": {100, 100 * time.Millisecond, 100},
+		// 21 pages, the last after 117.6 s: the own read of the second viewer has no area then.
+		"areas just in time": {1000, 5600 * time.Millisecond, 1000},
+		"nothing in time":    {1000, 6 * time.Second, 0},
+	} {
+		for range 10 {
+			synctest.Test(t, func(t *testing.T) {
+				cc := newLoadCC(c.areas, 400, 5, 0)
+				cc.latency = time.Millisecond
+				cc.before = func(_ string, r *http.Request) int {
+					wait := time.Duration(0)
+					switch r.URL.Query().Get("siteType") {
+					case "AREA":
+						wait = c.areaPage - cc.latency
+					case "BUILDING":
+						wait = 25 * time.Second
+					}
+					select {
+					case <-time.After(wait):
+					case <-r.Context().Done():
+					}
+					return 0
+				}
+				ds := cc.datasource(t, "")
+				_, _ = ds.im.(loadManager).inst.client.tokens.Get(context.Background())
+				var wg sync.WaitGroup
+				for v := range 3 {
+					wg.Go(func() {
+						time.Sleep(time.Duration(v) * 300 * time.Millisecond)
+						start := time.Now()
+						dr := loadQuery(context.Background(), ds, loadHealthSave, v == 2) // the last one is a rule
+						ok := dr.Error == nil && frameHasNotice(dr, "Sites of type BUILDING are missing")
+						if c.want == 0 {
+							ok = dr.Error != nil && strings.Contains(dr.Error.Error(), "did not answer in time")
+						}
+						if took := time.Since(start); !ok || frameRows(dr) != c.want || took > queryTimeout {
+							t.Errorf("%s, viewer %d: %d rows after %s, error %v; want %d", name, v+1, frameRows(dr), took, dr.Error, c.want)
+						}
+					})
+				}
+				wg.Wait()
+				if n, _ := readsOf(ds).size(); n != 0 {
+					t.Errorf("%s: %d lists are kept", name, n)
+				}
+				time.Sleep(time.Minute)
+			})
+		}
 	}
 }
 
@@ -659,10 +799,14 @@ func TestReadCache_RandomQueries(t *testing.T) {
 					var p string
 					var from, to int64
 					_, _ = fmt.Sscan(fmt.Sprint(text), &p, &from, &to)
-					moved, old := end.UnixMilli()-to, readAt(dr).Before(start.Truncate(time.Millisecond))
+					moved, asked := end.UnixMilli()-to, start.Truncate(time.Millisecond).Sub(readAt(dr))
+					old, most := asked > 0, defaultCacheTime
+					if time.Since(start) > 0 { // the read was still running
+						most = joinTime
+					}
 					if frameRows(dr) != limit || p != prio || time.Duration(to-from)*time.Millisecond != length || moved != 0 && (moved < 0 || moved > 30000 || end != start) ||
-						old && (alert || time.Since(readAt(dr)) > defaultCacheTime+time.Millisecond) {
-						t.Errorf("asked for %s %d %s until %d, alert %v: got %d rows, %v, read %s ago", prio, limit, length, end.UnixMilli(), alert, frameRows(dr), text, time.Since(readAt(dr)))
+						old && (alert || asked > most) {
+						t.Errorf("asked for %s %d %s until %d, alert %v: got %d rows, %v, read %s before", prio, limit, length, end.UnixMilli(), alert, frameRows(dr), text, asked)
 					}
 					mu.Lock()
 					right++
