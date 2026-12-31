@@ -291,7 +291,7 @@ func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRe
 	if err := inst.probeIssues(ctx); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
-			return result(backend.HealthStatusError, "The assurance issues API ("+issuesPath+") was not found. This plugin requires Catalyst Center 3.1.6 or later.")
+			return result(backend.HealthStatusError, "The assurance issues API ("+issuesPath+") was not found. This plugin requires Catalyst Center 3.1.6 or later. If the version is right, "+checkBaseURL+".")
 		}
 		return result(backend.HealthStatusError, err.Error())
 	}
