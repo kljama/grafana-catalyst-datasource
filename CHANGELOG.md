@@ -15,7 +15,11 @@ This release corrects the data of issue queries. Site filters and columns follow
 - **Panels with a site filter can show more issues:** A selected site now includes all sites below it.
 - **Title shows the readable summary.** The internal key, for example `switch_cpu_high`, moved to the new column Issue Type. Change panels, transformations and links that look for the key in Title.
 - **The column Rule is gone.** It was always empty.
-- **A site name that several sites have is an error** in issue queries. Use the full path, for example `Global/Austria/Vienna/HQ`, or select the site in the query editor.
+- **Check alert rules, SQL expressions and transformations that use these two columns. An alert can stop firing without an error:**
+  - A condition such as `Title = 'switch_cpu_high'` finds no rows any more. Use Issue Type instead: in a SQL expression `` `Issue Type` = 'switch_cpu_high' ``, in a transformation such as "Filter data by values" the field Issue Type. Texts that you compare with Title must now match the summary.
+  - A SQL expression that names Rule fails with "column "Rule" could not be found". Remove Rule from it.
+  - After the update, open each of these alert rules and run its preview while a matching issue exists.
+- **A site name that several sites have is an error** in issue queries. Use the full path, for example `Global/Austria/Vienna/HQ`, or select the site in the query editor. If the site list of Catalyst Center cannot be read completely, every plain name is an error, because another site can have it too. Full paths still work.
 - **The path of the base URL is used.** `https://catalyst.example.com/some/path` worked before, because the path was dropped. Remove a path that is not the prefix of a reverse proxy.
 
 ### Added
@@ -25,8 +29,11 @@ This release corrects the data of issue queries. Site filters and columns follow
 
 ### Changed
 - **Site filter of issue queries:** Global shows all issues, also those without a site. An issue query with a site filter reads the site list once in 5 minutes.
-- **Site health** says so if several sites have the name in the query. It shows all of them, as before.
-- **Logs** show the API path without the proxy prefix.
+- **Site health** shows a notice if a site name in the query matches several sites in the result. The rows are the same as before. If two sites have the same full path, that path is an error: use the site ID.
+- **A site ID with the wildcard `*`** in a query is an error. A single `*` still means all sites.
+- **An expired site list** is used while Catalyst Center is slow to send a new one. A query waits at most half a second for the new list.
+- **Error messages** for the HTTP status 404 or 405 ask you to check the base URL.
+- **Logs** show the API path without the proxy prefix. The prefix is also removed from excerpts of error answers in the debug log.
 
 ### Fixed
 - **Areas and buildings showed no issues** if the issues belonged to their floors.

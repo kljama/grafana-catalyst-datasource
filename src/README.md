@@ -80,7 +80,7 @@ Grafana caches data source settings for up to 5 seconds. If you edit a data sour
 
 ### Alerts Endpoint
 
-- **Site**: Filter by one or more sites. A site includes all sites below it: an area shows the issues of its buildings and floors. Global shows all issues. Hand-written queries can use `siteId` (UUID) or `siteName`, a name or a full path such as `Global/Austria/Vienna/HQ`.
+- **Site**: Filter by one or more sites. A site includes all sites below it: an area shows the issues of its buildings and floors. Global shows all issues; while the site list of Catalyst Center is unavailable, issues without a site are missing. Hand-written queries can use `siteId` (UUID) or `siteName`, a name or a full path such as `Global/Austria/Vienna/HQ`.
 - **Device ID**: Filter by device UUID.
 - **Device IP**: Filter by the IP address of the device.
 - **MAC Address**: Filter by client MAC address.
@@ -143,6 +143,9 @@ Common messages:
 
 - **site 'X' not found**: The query filters by a site name that Catalyst Center does not have, or by a dashboard variable that does not exist. A variable with an empty value is no error, see [Template Variables](#template-variables).
 - **site 'X' is ambiguous**: Several sites have this name. Use the full path or select the site in the query editor.
+- **site 'X' may be ambiguous**: The site list could not be read completely, so another site can have this name. The solution is the same.
+- **a site ID of the query contains the wildcard \***: Use complete site IDs. A single `*` means all sites.
+- **returned 404 Not Found: check the base URL**: The server does not have this API at the configured address. A path in the base URL must be the prefix of a reverse proxy.
 - **selected sites are not in the site list**: The sites were deleted, or the query has a text that is not a site ID.
 - **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.
 - **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.
