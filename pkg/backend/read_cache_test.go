@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -100,6 +101,54 @@ func TestReadCache_WhatIsShared(t *testing.T) {
 				t.Errorf("%s: notice about the age: %v, want %v", name, got, c.want)
 			}
 		})
+	}
+}
+
+// A read that starts later than its query asked, here after the failure of another one, has the
+// range of the query. No panel gets a range that ends more than cacheSeconds before its own,
+// and the notice does not say less than that.
+func TestReadCache_RangeOfALateRead(t *testing.T) {
+	shared := 0
+	for later := 29 * time.Second; later <= 32*time.Second; later += 100 * time.Millisecond {
+		synctest.Test(t, func(t *testing.T) {
+			c := newLoadCC(1, 1, 200, 0)
+			c.latency = 800 * time.Millisecond
+			ds := c.datasource(t, "")
+			_, _ = ds.im.(loadManager).inst.client.tokens.Get(context.Background())
+			var failed atomic.Bool
+			c.before = func(string, *http.Request) int {
+				if failed.CompareAndSwap(false, true) {
+					return http.StatusInternalServerError
+				}
+				return 0
+			}
+			go panel(ds, issues25)
+			time.Sleep(10 * time.Millisecond)
+			go panel(ds, issues25)
+			time.Sleep(later)
+			now := time.Now()
+			dr := panel(ds, issues25)
+			if dr.Error != nil {
+				t.Fatal(dr.Error)
+			}
+			var from, to int64
+			text, _ := dr.Frames[0].Fields[10].ConcreteAt(0) // Details: what loadCC was asked for
+			_, _ = fmt.Sscan(fmt.Sprint(text), &from, &to)
+			moved := time.Duration(now.UnixMilli()-to) * time.Millisecond
+			if moved > defaultCacheTime {
+				t.Errorf("%s later: the range ends %s before that of the query", later, moved)
+			}
+			if moved > 0 {
+				shared++
+				if !frameHasNotice(dr, fmt.Sprintf("up to %d seconds old", int((moved-1)/time.Second)+1)) {
+					t.Errorf("%s later: the range ends %s before that of the query, notices %+v", later, moved, dr.Frames[0].Meta.Notices)
+				}
+			}
+			time.Sleep(time.Minute)
+		})
+	}
+	if shared == 0 {
+		t.Error("nothing was shared: the test checks nothing")
 	}
 }
 

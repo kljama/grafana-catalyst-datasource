@@ -74,8 +74,8 @@ func (r *sharedRead) complete() bool { return r.err == nil && len(r.list.notices
 
 // matches reports whether the list of r answers a request for key. A range that ends now has
 // other limits a few seconds later. The older list answers it if both limits moved on at most
-// with the clock, and by no more than a tenth of the range.
-func (r *sharedRead) matches(key readKey, now time.Time) bool {
+// with the clock, and by no more than maxAge and a tenth of the range.
+func (r *sharedRead) matches(key readKey, now time.Time, maxAge time.Duration) bool {
 	if r.key.params != key.params {
 		return false
 	}
@@ -86,7 +86,7 @@ func (r *sharedRead) matches(key readKey, now time.Time) bool {
 	return r.started.Sub(r.key.to) < liveRange && now.Sub(key.to) < liveRange &&
 		end >= -rangeSlack && end <= now.Sub(r.started)+rangeSlack &&
 		start >= -rangeSlack && start <= max(end, 0)+rangeSlack &&
-		max(end.Abs(), start.Abs()) <= key.to.Sub(key.from)/10
+		max(end.Abs(), start.Abs()) <= min(maxAge, key.to.Sub(key.from)/10)
 }
 
 // get returns the list for key: that of another query, or the result of read. A failed,
@@ -96,11 +96,12 @@ func (c *readCache) get(ctx context.Context, qm *QueryModel, api string, key rea
 		return read(ctx)
 	}
 	asked := time.Now()
-	use := func(list rowList) rowList {
-		if asked.Sub(list.started) >= time.Second {
-			qm.dataAge = time.Since(list.started)
+	use := func(o *sharedRead) rowList {
+		if age := asked.Sub(o.list.started); age >= time.Second {
+			// The range can end before the read began: then the data is as old as that.
+			qm.dataAge = time.Since(o.list.started) + max(0, key.to.Sub(o.key.to)-age)
 		}
-		return list
+		return o.list
 	}
 	var own *sharedRead
 	var ownDone, otherDone <-chan struct{}
@@ -115,10 +116,10 @@ func (c *readCache) get(ctx context.Context, qm *QueryModel, api string, key rea
 	for {
 		select {
 		case <-ownDone:
-			return use(own.list), own.err
+			return use(own), own.err
 		case <-otherDone:
 			if r.complete() && time.Since(r.list.started) <= c.maxAge {
-				return use(r.list), nil
+				return use(r), nil
 			}
 			otherDone = nil
 		case <-alone:
@@ -140,7 +141,7 @@ func (c *readCache) join(ctx context.Context, key readKey, read func(context.Con
 	now := time.Now()
 	for _, o := range slices.Backward(c.reads) {
 		// A finished list is better than a running read.
-		if done := o.isDone(); (done || r == nil && now.Sub(o.started) < min(joinTime, c.maxAge)) && o.matches(key, now) {
+		if done := o.isDone(); (done || r == nil && now.Sub(o.started) < min(joinTime, c.maxAge)) && o.matches(key, now, c.maxAge) {
 			if r = o; done {
 				break
 			}
