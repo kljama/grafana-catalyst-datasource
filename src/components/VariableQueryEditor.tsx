@@ -25,6 +25,12 @@ const TYPE_OPTIONS: Array<SelectableValue<QType>> = [
   { label: 'MACs', value: 'macs' },
 ];
 
+const HELP: Partial<Record<QType, string>> = {
+  sites: 'All sites. The text is the full path, the value is the site ID for the filter Site.',
+  devices: 'IDs of network devices with recent issues, for the filter Device ID. From the newest 125 issues.',
+  macs: 'MAC addresses of clients and access points with recent issues. From the newest 125 issues.',
+};
+
 // VariableQueryEditor main component
 const VariableQueryEditor: React.FC<VarQEProps> = ({ query, onChange }) => {
   const parsed = parseVariableQuery(query);
@@ -54,7 +60,7 @@ const VariableQueryEditor: React.FC<VarQEProps> = ({ query, onChange }) => {
   return (
     <div className="gf-form-group">
       {/* Query type dropdown */}
-      <Field label="Type">
+      <Field label="Type" description={HELP[type]}>
         <Select
           options={TYPE_OPTIONS}
           value={TYPE_OPTIONS.find((o) => o.value === type) ?? TYPE_OPTIONS[0]}

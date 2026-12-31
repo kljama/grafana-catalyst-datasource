@@ -59,6 +59,14 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
   // Handler: Update username field
   const onUser = (e: ChangeEvent<HTMLInputElement>) => setSecure({ username: e.currentTarget.value });
 
+  // Handler: Reset username (marks as not configured)
+  const onResetUser = () =>
+    onOptionsChange({
+      ...options,
+      secureJsonFields: { ...(options.secureJsonFields ?? {}), username: false },
+      secureJsonData: { ...(options.secureJsonData ?? {}), username: '' },
+    });
+
   // Handler: Update password field
   const onPass = (e: ChangeEvent<HTMLInputElement>) => setSecure({ password: e.currentTarget.value });
   // Handler: Reset password (marks as not configured)
@@ -116,11 +124,11 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
       <Field
         label={
           <span>
-            API Endpoint
-            <HelpTooltip content="Select which Catalyst Center API endpoint to query. Alerts for issues/alerts, Site Health for site metrics." />
+            Default query type
+            <HelpTooltip content="Query type of new panels. It does not change saved queries, and each query can use another type." />
           </span>
         }
-        description="Choose which Catalyst Center API endpoint to query."
+        description="Query type of new panels"
       >
         <Select
           options={endpointOptions}
@@ -234,12 +242,12 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
         }
         description="Username for API authentication"
       >
-        <Input
-          value={secureJsonData?.username ?? ''}
-          onChange={onUser}
-          placeholder="dnac-api-user"
-          width={40}
-        />
+        {/* SecretInput hides what is typed, which only makes sense for a stored value. */}
+        {secureJsonFields?.username ? (
+          <SecretInput isConfigured onReset={onResetUser} placeholder="dnac-api-user" width={40} />
+        ) : (
+          <Input value={secureJsonData?.username ?? ''} onChange={onUser} placeholder="dnac-api-user" width={40} />
+        )}
       </Field>
 
       {/* Password field (secure, resettable) */}

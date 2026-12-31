@@ -20,8 +20,11 @@ export interface CatalystQuery extends DataQuery {
   queryType: QueryType;
   endpoint?: 'alerts' | 'siteHealth' | 'issues';
   limit?: number;
-  priority?: CatalystPriority[];
-  status?: CatalystIssueStatus[];
+  /** CatalystPriority, or a dashboard variable. */
+  priority?: string[];
+  /** CatalystIssueStatus, or a dashboard variable. */
+  status?: string[];
+  /** Text with one or more values, separated by commas. Also networkDeviceIpAddress, macAddress and issueName. */
   networkDeviceId?: string;
   /** Management IP of the device; also holds the IP that v1.0.x saved in deviceId. */
   networkDeviceIpAddress?: string;
@@ -30,19 +33,29 @@ export interface CatalystQuery extends DataQuery {
   issueName?: string;
   // Reserved for future performance-intensive lookups (e.g., full device details)
   enrich?: boolean;
-  siteType?: string;
+  /** area, building, floor. Older versions saved one text, for example BUILDING. */
+  siteType?: string[];
   parentSiteName?: string;
   siteName?: string[];
   parentSiteId?: string;
   metrics?: string[];
   /**
    * true: only AI-driven issues; false or undefined: no filter.
-   * 'false' (saved by v1.0.x): only issues that are not AI-driven.
+   * The text 'false': only issues that are not AI-driven.
    */
   aiDriven?: boolean | 'false';
-  isGlobal?: boolean;
+  /** The same values as aiDriven. */
+  isGlobal?: boolean | 'false';
   /** Legacy device filter saved by v1.0.x; see migrateQuery. */
   deviceId?: string;
+}
+
+/** One entry of the resource "sites". Global has no nameHierarchy. */
+export interface CatalystSite {
+  id: string;
+  name: string;
+  nameHierarchy?: string;
+  type?: string;
 }
 
 /** Issues of a query without a limit, and the most per query. Same values as in pkg/backend/limits.go. */
@@ -62,7 +75,7 @@ export const DEFAULT_QUERY: Partial<CatalystQuery> = {
   siteId: [],
   issueName: '',
   enrich: false,
-  siteType: '',
+  siteType: [],
   parentSiteName: '',
   siteName: [],
   parentSiteId: '',
@@ -70,14 +83,6 @@ export const DEFAULT_QUERY: Partial<CatalystQuery> = {
   aiDriven: false,
   isGlobal: false,
 };
-
-export const metricOptions = [
-  { label: 'Client Count', value: 'clientCount' },
-  { label: 'Health Score', value: 'healthScore' },
-  { label: 'Access Point Count', value: 'accessPointCount' },
-  { label: 'Switch Count', value: 'switchCount' },
-  { label: 'Router Count', value: 'routerCount' },
-];
 
 /**
  * Represents the non-sensitive configuration data for the datasource instance,

@@ -102,11 +102,12 @@ describe('DataSource', () => {
 
       const result = datasource.applyTemplateVariables(query, {});
       
-  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$site', {});
-  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$device', {});
+  // The third argument turns multi-value variables into lists.
+  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$site', {}, expect.any(Function));
+  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$device', {}, expect.any(Function));
   expect(result.siteId).toEqual(['site-123']);
   expect(result.networkDeviceId).toBe('device-456');
-  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$ip', {});
+  expect(mockTemplateSrv.replace).toHaveBeenCalledWith('$ip', {}, expect.any(Function));
     });
 
     // An empty text box or a query variable without options: all sites, not an error.
@@ -172,14 +173,20 @@ describe('DataSource', () => {
       ['nonsense()', []],
       ['[object Object]', []],
     ])('should accept the text form %j', async (text, expected) => {
-      datasource.getResource = jest.fn().mockResolvedValue([{ siteId: 'building-a' }, { siteId: 'warehouse' }]);
+      datasource.getResource = jest.fn().mockResolvedValue([
+        { id: 'building-a', name: 'Building A' },
+        { id: 'warehouse', name: 'Warehouse' },
+      ]);
       const result = await datasource.metricFindQuery(text);
       expect(result.map((r) => r.value)).toEqual(expected);
     });
 
     it('should replace variables in the search text', async () => {
       mockTemplateSrv.replace = jest.fn((value) => (value === '$area' ? 'building' : value));
-      datasource.getResource = jest.fn().mockResolvedValue([{ siteId: 'building-a' }, { siteId: 'warehouse' }]);
+      datasource.getResource = jest.fn().mockResolvedValue([
+        { id: 'building-a', name: 'Building A' },
+        { id: 'warehouse', name: 'Warehouse' },
+      ]);
       const result = await datasource.metricFindQuery({ type: 'sites', search: '$area' });
       expect(result.map((r) => r.value)).toEqual(['building-a']);
     });
@@ -190,134 +197,148 @@ describe('DataSource', () => {
     });
   });
 
-  describe('uniqueFromIssues', () => {
-    beforeEach(() => {
-      // Mock getResource method
-      datasource.getResource = jest.fn();
-    });
+  describe('sites variable', () => {
+    const sites = [
+      { id: 'u3', name: 'HQ', nameHierarchy: 'Global/Wien/HQ', type: 'building' },
+      { id: 'u1', name: 'Global', type: 'global' },
+      { id: 'u4', name: 'HQ', nameHierarchy: 'Global/Graz/HQ', type: 'building' },
+    ];
+    const run = (search?: string) => {
+      datasource.getResource = jest.fn().mockResolvedValue(sites);
+      return datasource.metricFindQuery({ type: 'sites', search });
+    };
 
-    it('should fetch and extract unique site IDs', async () => {
-      const mockResponse = {
-        response: [
-          { siteId: 'site-1' },
-          { siteId: 'site-2' },
-          { siteId: 'site-1' }, // duplicate
-        ],
-      };
-      (datasource.getResource as jest.Mock).mockResolvedValue(mockResponse);
-
-      const result = await datasource.metricFindQuery({ type: 'sites' });
-      
-      expect(result).toHaveLength(2);
-      expect(result).toEqual([
-        { text: 'site-1', value: 'site-1' },
-        { text: 'site-2', value: 'site-2' },
+    it('shows full paths and returns IDs, sorted by path', async () => {
+      expect(await run()).toEqual([
+        { text: 'Global', value: 'u1' },
+        { text: 'Global/Graz/HQ', value: 'u4' },
+        { text: 'Global/Wien/HQ', value: 'u3' },
       ]);
+      expect(datasource.getResource).toHaveBeenCalledTimes(1);
+      expect(datasource.getResource).toHaveBeenCalledWith('sites');
     });
 
-    it('should filter results by search string', async () => {
-      const mockResponse = {
-        response: [
-          { siteId: 'building-a' },
-          { siteId: 'building-b' },
-          { siteId: 'warehouse-1' },
-        ],
-      };
-      (datasource.getResource as jest.Mock).mockResolvedValue(mockResponse);
-
-      const result = await datasource.metricFindQuery({ type: 'sites', search: 'building' });
-      
-      expect(result).toHaveLength(2);
-      expect(result[0].value).toBe('building-a');
-      expect(result[1].value).toBe('building-b');
+    it.each([
+      ['wien', ['u3']],
+      ['HQ', ['u4', 'u3']],
+      ['U4', ['u4']], // an ID, as before 1.6.0
+      ['none', []],
+    ])('searches %s in the path', async (search, ids) => {
+      expect((await run(search)).map((v) => v.value)).toEqual(ids);
     });
 
-    it('should handle empty response', async () => {
-      (datasource.getResource as jest.Mock).mockResolvedValue({ response: [] });
+    it('reports a failure', async () => {
+      datasource.getResource = jest.fn().mockRejectedValue(new Error('Network error'));
+      await expect(datasource.metricFindQuery({ type: 'sites' })).rejects.toThrow();
+    });
+  });
 
-      const result = await datasource.metricFindQuery({ type: 'sites' });
-      
-      expect(result).toEqual([]);
+  describe('devices and macs variables', () => {
+    const mac = (n: number) => `00:00:00:00:00:${String(n).padStart(2, '0')}`;
+    const client = (n: number) => ({ entityType: 'client', entityId: mac(n) });
+    let getResource: jest.Mock;
+    beforeEach(() => {
+      datasource.getResource = getResource = jest.fn();
+    });
+    const params = () => getResource.mock.calls.map(([path]) => new URLSearchParams(path.split('?')[1]));
+
+    // Entity types and IDs as in the 3.1.6 specification (ADR-0012).
+    const issues = [
+      { entityType: 'network device', entityId: 'dev-2' },
+      { entityType: 'Network Device', entityId: 'dev-1' },
+      { entityType: 'network device', entityId: 'dev-1' },
+      { entityType: 'network device', entityId: 'A0:B1:C2:D3:E4:F5' }, // access point
+      { entityType: 'client', entityId: '68:ca:e4:79:3f:20' },
+      { entityType: 'sensor', entityId: 'sensor-1' },
+      { entityType: 'application', entityId: 'app' },
+      { entityType: 'client' },
+      { deviceId: 'not a field of the API' },
+    ];
+
+    it.each([
+      ['devices', undefined, ['dev-1', 'dev-2']],
+      ['devices', 'DEV-2', ['dev-2']],
+      ['macs', undefined, ['68:ca:e4:79:3f:20', 'A0:B1:C2:D3:E4:F5']],
+      ['macs', 'a0:b1', ['A0:B1:C2:D3:E4:F5']],
+    ] as const)('%s, search %s', async (type, search, expected) => {
+      getResource.mockResolvedValue({ response: issues });
+      expect((await datasource.metricFindQuery({ type, search })).map((v) => v.value)).toEqual(expected);
     });
 
-    it('should handle array response format', async () => {
-      const mockResponse = [{ siteId: 'site-1' }, { siteId: 'site-2' }];
-      (datasource.getResource as jest.Mock).mockResolvedValue(mockResponse);
-
-      const result = await datasource.metricFindQuery({ type: 'sites' });
-      
-      expect(result).toHaveLength(2);
+    it('handles an empty answer and a plain list', async () => {
+      getResource.mockResolvedValueOnce({ response: [] }).mockResolvedValueOnce([client(1)]);
+      expect(await datasource.metricFindQuery({ type: 'macs' })).toEqual([]);
+      expect(await datasource.metricFindQuery({ type: 'macs' })).toHaveLength(1);
     });
 
-    it('should search multiple keys for devices', async () => {
-      const mockResponse = {
-        response: [
-          { deviceId: 'device-1' },
-          { deviceIp: '192.168.1.1' },
-          { device: 'device-3' },
-        ],
-      };
-      (datasource.getResource as jest.Mock).mockResolvedValue(mockResponse);
-
-      const result = await datasource.metricFindQuery({ type: 'devices' });
-      
-      expect(result).toHaveLength(3);
-      expect(result.map((r) => r.value)).toContain('device-1');
-      expect(result.map((r) => r.value)).toContain('192.168.1.1');
-      expect(result.map((r) => r.value)).toContain('device-3');
-    });
-
-    it('should sort results alphabetically', async () => {
-      const mockResponse = {
-        response: [{ siteId: 'zebra' }, { siteId: 'alpha' }, { siteId: 'beta' }],
-      };
-      (datasource.getResource as jest.Mock).mockResolvedValue(mockResponse);
-
-      const result = await datasource.metricFindQuery({ type: 'sites' });
-      
-      expect(result[0].value).toBe('alpha');
-      expect(result[1].value).toBe('beta');
-      expect(result[2].value).toBe('zebra');
-    });
-
-    it('should handle errors and return data collected so far', async () => {
-      let callCount = 0;
-      (datasource.getResource as jest.Mock).mockImplementation(() => {
-        callCount++;
-        if (callCount === 1) {
-          return Promise.resolve({ response: [{ siteId: 'site-1' }] });
-        }
-        return Promise.reject(new Error('Network error'));
-      });
-
-      const result = await datasource.metricFindQuery({ type: 'sites' });
-      
-      // Should return data from first page even though second page failed
-      expect(result).toHaveLength(1);
-      expect(result[0].value).toBe('site-1');
+    it('uses the time range of the variable, but at least 24 hours', async () => {
+      getResource.mockResolvedValue({ response: [] });
+      const day = 24 * 3600 * 1000;
+      const to = 1_760_000_000_000;
+      for (const [hours, days] of [[1, 1], [72, 3], [365 * 24, 180]]) {
+        getResource.mockClear();
+        const range = { from: { valueOf: () => to - hours * 3600 * 1000 }, to: { valueOf: () => to } } as any;
+        await datasource.metricFindQuery({ type: 'macs' }, { range });
+        expect(params().map((p) => [Number(p.get('startTime')), Number(p.get('endTime'))])).toEqual([[to - days * day, to]]);
+      }
     });
 
     it('should page within the API limits (limit <= 25, offset from 1)', async () => {
-      const fullPage = Array.from({ length: 25 }, (_, i) => ({ siteId: `site-${i}` }));
-      (datasource.getResource as jest.Mock)
-        .mockResolvedValueOnce({ response: fullPage })
-        .mockResolvedValueOnce({ response: [{ siteId: 'site-last' }] });
-
-      const result = await datasource.metricFindQuery({ type: 'sites' });
-
-      const calls = (datasource.getResource as jest.Mock).mock.calls.map(([path]) => new URLSearchParams(path.split('?')[1]));
-      expect(calls).toHaveLength(2);
-      expect(calls.map((p) => [p.get('limit'), p.get('offset')])).toEqual([
+      getResource
+        .mockResolvedValueOnce({ response: Array.from({ length: 25 }, (_, i) => client(i)) })
+        .mockResolvedValueOnce({ response: [client(99)] });
+      const result = await datasource.metricFindQuery({ type: 'macs' });
+      expect(params().map((p) => [p.get('limit'), p.get('offset')])).toEqual([
         ['25', '1'],
         ['25', '26'],
       ]);
       expect(result).toHaveLength(26);
     });
 
-    it('should throw error if first page fails', async () => {
-      (datasource.getResource as jest.Mock).mockRejectedValue(new Error('Network error'));
+    it('should handle errors and return data collected so far', async () => {
+      getResource
+        .mockResolvedValueOnce({ response: Array.from({ length: 25 }, (_, i) => client(i)) })
+        .mockRejectedValue(new Error('Network error'));
+      expect(await datasource.metricFindQuery({ type: 'macs' })).toHaveLength(25);
+    });
 
-      await expect(datasource.metricFindQuery({ type: 'sites' })).rejects.toThrow();
+    it('should throw error if first page fails', async () => {
+      getResource.mockRejectedValue(new Error('Network error'));
+      await expect(datasource.metricFindQuery({ type: 'macs' })).rejects.toThrow();
+    });
+  });
+
+  describe('multi-value variables', () => {
+    // Like Grafana: a format function gets the values, without it they become {a,b}.
+    const values: Record<string, string | string[]> = { sites: ['s1', 's2'], one: 's3', none: '', macs: ['m1', 'm2'], types: ['area', 'floor'] };
+    beforeEach(() => {
+      mockTemplateSrv.replace = jest.fn((text: string | undefined, _scoped: unknown, format?: any) =>
+        (text ?? '').replace(/\$(\w+)/g, (match, name) => {
+          const v = values[name];
+          if (v === undefined) {
+            return match;
+          }
+          return typeof format === 'function' ? format(v, {}, () => '') : Array.isArray(v) ? `{${v.join(',')}}` : v;
+        })
+      );
+    });
+    const apply = (q: Partial<CatalystQuery>) => datasource.applyTemplateVariables({ refId: 'A', queryType: 'alerts', ...q } as CatalystQuery, {});
+
+    it.each(['siteId', 'siteName', 'priority', 'status', 'siteType', 'metrics'] as const)('%s becomes a list', (key) => {
+      expect(apply({ [key]: ['$sites', '$one', 'x', 's1', '$none', '$missing'] })[key]).toEqual(['s1', 's2', 's3', 'x', '$missing']);
+      expect(apply({ [key]: ['a-$sites'] })[key]).toEqual(['a-s1', 'a-s2']);
+    });
+
+    it.each(['networkDeviceId', 'networkDeviceIpAddress', 'macAddress', 'issueName'] as const)('%s becomes a text with commas', (key) => {
+      expect(apply({ [key]: '$macs' })[key]).toBe('m1,m2');
+      expect(apply({ [key]: ' x, $macs ' })[key]).toBe('x,m1,m2');
+      expect(apply({ [key]: '$none' })[key]).toBe('');
+      expect(apply({})[key]).toBeUndefined();
+    });
+
+    it('does not send the labels of the picker as names', () => {
+      expect(apply({ siteId: ['$sites'], siteName: ['$sites'] }).siteName).toBeUndefined();
+      expect(apply({ siteId: ['$none'], siteName: ['$none'] })).toMatchObject({ siteId: [], siteName: [] });
     });
   });
 });

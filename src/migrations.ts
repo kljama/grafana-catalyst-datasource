@@ -5,6 +5,7 @@
 // The backend accepts these shapes too (pkg/backend/model.go), but the editor and
 // applyTemplateVariables need arrays to work with.
 import type { CatalystQuery } from './types';
+import { splitText } from './interpolation';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -38,11 +39,14 @@ export function toStringList(value: unknown): string[] {
  * Returns the query in the current shape. The input is not modified.
  * - siteId, siteName, priority, status, metrics: always arrays when present;
  *   a string becomes [s], and '' or null becomes [].
+ * - siteType: a list in lower case. Older versions saved a text such as 'BUILDING, AREA'.
+ * - networkDeviceId, networkDeviceIpAddress, macAddress, issueName: a list becomes one
+ *   text with commas, as in the input fields.
  * - issueStatus becomes status, severity becomes priority (unless already set).
  * - deviceId holding a device UUID becomes networkDeviceId, an IP address becomes
  *   networkDeviceIpAddress. Other deviceId values (a name) are kept: the backend
  *   reports them and the query editor lets the user remove them.
- * - aiDriven 'true' becomes true. 'false' stays the string 'false', which means
+ * - aiDriven and isGlobal: 'true' becomes true. 'false' stays the string 'false', which means
  *   "only non-AI issues" and differs from the switch's false ("no filter").
  * - limit: a number, or absent if the saved value is none.
  */
@@ -52,6 +56,17 @@ export function migrateQuery(query: CatalystQuery): CatalystQuery {
   for (const key of ['siteId', 'siteName', 'priority', 'status', 'metrics']) {
     if (q[key] !== undefined) {
       q[key] = toStringList(q[key]);
+    }
+  }
+
+  if (q.siteType !== undefined) {
+    const types = toStringList(q.siteType).flatMap(splitText);
+    q.siteType = types.map((t) => (/^(area|building|floor)$/i.test(t) ? t.toLowerCase() : t));
+  }
+
+  for (const key of ['networkDeviceId', 'networkDeviceIpAddress', 'macAddress', 'issueName']) {
+    if (Array.isArray(q[key])) {
+      q[key] = toStringList(q[key]).join(', ');
     }
   }
 
@@ -90,8 +105,10 @@ export function migrateQuery(query: CatalystQuery): CatalystQuery {
     }
   }
 
-  if (q.aiDriven === 'true') {
-    q.aiDriven = true;
+  for (const key of ['aiDriven', 'isGlobal']) {
+    if (q[key] === 'true') {
+      q[key] = true;
+    }
   }
 
   return q as unknown as CatalystQuery;

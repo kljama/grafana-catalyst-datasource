@@ -4,7 +4,6 @@
 // - Providing default query values for new panels
 // - Filtering out invalid queries before sending to the backend
 // - Implementing template variable queries (metricFindQuery)
-// - Efficiently extracting unique values for template variables from recent issues
 
 import { DataSourceWithBackend, getTemplateSrv } from '@grafana/runtime';
 import type {
@@ -12,15 +11,19 @@ import type {
   DataSourceInstanceSettings,
   MetricFindValue,
   ScopedVars,
+  TimeRange,
 } from '@grafana/data';
 import {
   DEFAULT_QUERY as DEFAULTS,
   type CatalystQuery,
   type CatalystJsonData,
+  type CatalystSite,
   type CatalystVariableQuery,
 } from './types';
 import { parseError } from './errors';
 import { migrateQuery } from './migrations';
+import { interpolateList, splitText } from './interpolation';
+import { DEFAULT_HEALTH_METRICS } from './healthMetrics';
 import { parseVariableQuery } from './variableQuery';
 import { logger } from './logger';
 
@@ -31,6 +34,21 @@ type InstanceSettings = DataSourceInstanceSettings<CatalystJsonData>;
 // MAX_PAGES: Maximum number of pages to fetch (prevents excessive API calls).
 const PAGE_SIZE = 25;
 const MAX_PAGES = 5; // variable helper only
+
+const DAY = 24 * 60 * 60 * 1000;
+const MAX_ISSUE_RANGE = 180 * DAY; // limit of the issues API
+
+const MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+
+/** The device of an issue, for the filter Device ID. It needs a UUID. */
+function issueDevice(entityType: string, entityId: string): boolean {
+  return entityType === 'network device' && !MAC.test(entityId);
+}
+
+/** The client of an issue, or a device that Catalyst Center identifies by its MAC address. */
+function issueMac(entityType: string, entityId: string): boolean {
+  return entityType === 'client' || (entityType === 'network device' && MAC.test(entityId));
+}
 
 export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJsonData> {
   instanceSettings: InstanceSettings;
@@ -46,7 +64,9 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
   getDefaultQuery(app: CoreApp): Partial<CatalystQuery> {
     // Use endpoint from config if available
     const endpoint = (this.instanceSettings.jsonData?.endpoint ?? 'alerts') as CatalystQuery['endpoint'];
-    return { ...DEFAULTS, endpoint, queryType: endpoint === 'siteHealth' ? 'siteHealth' : 'alerts' };
+    return endpoint === 'siteHealth'
+      ? { ...DEFAULTS, endpoint, queryType: 'siteHealth', metrics: DEFAULT_HEALTH_METRICS }
+      : { ...DEFAULTS, endpoint, queryType: 'alerts' };
   }
 
   // filterQuery is called by Grafana to prevent the execution of empty or invalid queries.
@@ -62,21 +82,30 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
   // Missing fields must stay undefined: templateSrv.replace(undefined) returns '',
   // and the backend expects lists for siteId/siteName.
   applyTemplateVariables(query: CatalystQuery, scopedVars: ScopedVars): CatalystQuery {
-    const templateSrv = getTemplateSrv();
     const q = migrateQuery(query);
     const replaceString = (val: string | undefined) =>
-      val === undefined ? undefined : templateSrv.replace(val, scopedVars);
-    const replaceList = (val: string[] | undefined) =>
-      val === undefined ? undefined : val.map((v) => templateSrv.replace(v, scopedVars)).filter((v) => v !== '');
+      val === undefined ? undefined : getTemplateSrv().replace(val, scopedVars);
+    const replaceList = (val: string[] | undefined) => (val === undefined ? undefined : interpolateList(val, scopedVars));
+    // One text for several values. The backend splits it at the commas.
+    const replaceText = (val: string | undefined) =>
+      val === undefined ? undefined : interpolateList(splitText(val), scopedVars).join(',');
 
+    const siteId = replaceList(q.siteId);
     return {
       ...q,
-      siteId: replaceList(q.siteId),
-      siteName: replaceList(q.siteName),
-      networkDeviceId: replaceString(q.networkDeviceId),
-      networkDeviceIpAddress: replaceString(q.networkDeviceIpAddress),
-      macAddress: replaceString(q.macAddress),
+      siteId,
+      // With IDs, the names are only labels of the picker.
+      siteName: siteId?.length ? undefined : replaceList(q.siteName),
+      priority: replaceList(q.priority),
+      status: replaceList(q.status),
+      siteType: replaceList(q.siteType),
+      metrics: replaceList(q.metrics),
+      networkDeviceId: replaceText(q.networkDeviceId),
+      networkDeviceIpAddress: replaceText(q.networkDeviceIpAddress),
+      macAddress: replaceText(q.macAddress),
+      issueName: replaceText(q.issueName),
       parentSiteName: replaceString(q.parentSiteName),
+      parentSiteId: replaceString(q.parentSiteId),
     };
   }
 
@@ -85,12 +114,16 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
    * Supports the following variable types:
    * - priorities: Returns static list P1..P4
    * - issueStatuses: Returns static list ACTIVE/IGNORED/RESOLVED
-   * - sites, devices, macs: Fetches recent issues and extracts unique values for the given keys
+   * - sites: all sites; the text is the full path, the value the ID
+   * - devices, macs: devices and clients of the newest issues
    * The query is the object saved by the variable editor or its text form, e.g. priorities().
    */
-  async metricFindQuery(raw?: CatalystVariableQuery | string): Promise<MetricFindValue[]> {
+  async metricFindQuery(
+    raw?: CatalystVariableQuery | string,
+    options?: { range?: TimeRange; scopedVars?: ScopedVars }
+  ): Promise<MetricFindValue[]> {
     const q = raw ? parseVariableQuery(raw) : ({ type: 'priorities' } as const);
-    const search = q && 'search' in q ? getTemplateSrv().replace(q.search) : undefined;
+    const search = q && 'search' in q ? getTemplateSrv().replace(q.search, options?.scopedVars) : undefined;
 
     switch (q?.type) {
       case 'priorities':
@@ -100,37 +133,55 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
         return ['ACTIVE', 'IGNORED', 'RESOLVED'].map((v) => ({ text: v, value: v }));
 
       case 'sites':
-        return this.uniqueFromIssues(['siteId'], search);
+        return this.siteValues(search);
 
       case 'devices':
-        return this.uniqueFromIssues(['deviceId', 'deviceIp', 'device'], search);
+        return this.uniqueFromIssues(issueDevice, search, options?.range);
 
       case 'macs':
-        return this.uniqueFromIssues(['macAddress', 'clientMac'], search);
+        return this.uniqueFromIssues(issueMac, search, options?.range);
 
       default:
         return [];
     }
   }
 
+  private async siteValues(search?: string): Promise<MetricFindValue[]> {
+    let sites: CatalystSite[];
+    try {
+      sites = await this.getResource<CatalystSite[]>('sites');
+    } catch (error) {
+      throw parseError(error);
+    }
+    const s = (search ?? '').toLowerCase().trim();
+    return sites
+      .map((site) => ({ text: site.nameHierarchy || site.name, value: site.id }))
+      .filter(({ text, value }) => !s || text.toLowerCase().includes(s) || value.toLowerCase() === s)
+      .sort((a, b) => a.text.localeCompare(b.text));
+  }
+
   /**
-   * Helper function to fetch recent issues via the backend resource handler
-   * and extract unique values for a given set of keys. Used for dynamic template variables.
-   * - Queries for issues in the last 24 hours
-   * - Paginates up to MAX_PAGES to avoid excessive API calls
-   * - Applies optional search filter to returned values
+   * Returns the different entity IDs of recent issues that match isWanted, for template
+   * variables.
+   * - Issues of the variable's time range, but at least of the last 24 hours
+   * - The newest MAX_PAGES * PAGE_SIZE issues, to avoid excessive API calls
+   * - Applies the optional search text to the values
    */
-  private async uniqueFromIssues(keys: string[], search?: string): Promise<MetricFindValue[]> {
+  private async uniqueFromIssues(
+    isWanted: (entityType: string, entityId: string) => boolean,
+    search?: string,
+    range?: TimeRange
+  ): Promise<MetricFindValue[]> {
     const out = new Set<string>();
-    const now = Date.now();
-    const start = now - 24 * 60 * 60 * 1000;
+    const end = range?.to.valueOf() ?? Date.now();
+    const start = Math.max(Math.min(range?.from.valueOf() ?? end, end - DAY), end - MAX_ISSUE_RANGE);
     const s = (search ?? '').toLowerCase().trim();
 
     let offset = 1;
     for (let page = 0; page < MAX_PAGES; page++) {
       const params = new URLSearchParams({
         startTime: String(start),
-        endTime: String(now),
+        endTime: String(end),
         limit: String(PAGE_SIZE),
         offset: String(offset),
       });
@@ -146,15 +197,10 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
         this.log.debug('Fetched issues for variable', { page, count: arr.length });
 
         for (const it of arr) {
-          for (const k of keys) {
-            const v = it?.[k];
-            if (typeof v === 'string' && v.trim()) {
-              const val = v.trim();
-              if (!s || val.toLowerCase().includes(s)) {
-                out.add(val);
-              }
-              break;
-            }
+          const id = typeof it?.entityId === 'string' ? it.entityId.trim() : '';
+          const type = String(it?.entityType ?? '').toLowerCase();
+          if (id && isWanted(type, id) && (!s || id.toLowerCase().includes(s))) {
+            out.add(id);
           }
         }
 

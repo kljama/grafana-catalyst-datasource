@@ -2,6 +2,7 @@
 // DataSource and QueryEditor (review issues C2 and C3).
 import React from 'react';
 import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import type { DataSourceInstanceSettings } from '@grafana/data';
 import { getTemplateSrv } from '@grafana/runtime';
 import { DataSource } from './datasource';
@@ -66,9 +67,15 @@ describe('saved queries of older versions', () => {
     expect(() => renderEditor({ refId: 'B', queryType: 'alerts', siteId: '' as any })).not.toThrow();
   });
 
-  it("shows aiDriven 'false' as switch off", () => {
-    renderEditor({ refId: 'A', queryType: 'alerts', aiDriven: 'false' });
-    const toggle = screen.getAllByRole('switch')[0] as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+  // It filters, so it must not look like "no filter".
+  it.each([
+    ['false', 'No'],
+    [false, 'Any'],
+    [undefined, 'Any'],
+    [true, 'Yes'],
+    ['true', 'Yes'],
+  ])('shows aiDriven %p as %s', (aiDriven, label) => {
+    renderEditor({ refId: 'A', queryType: 'alerts', aiDriven: aiDriven as any });
+    expect(screen.getAllByRole('radio', { name: label })[0]).toBeChecked();
   });
 });
