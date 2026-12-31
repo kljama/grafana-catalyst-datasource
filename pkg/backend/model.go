@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 )
@@ -160,6 +161,12 @@ type QueryModel struct {
 	// notices are user-facing messages produced by normalize(); QueryData adds
 	// them to the result frames.
 	notices []string
+
+	// fromAlert: the query has the header of the alerting, so it does not use readCache.
+	fromAlert bool
+	// dataAge is the age of a list that was read for another query at least a second before
+	// this one asked. 0: no such list.
+	dataAge time.Duration
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

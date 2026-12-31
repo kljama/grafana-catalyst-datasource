@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -48,15 +49,27 @@ func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataReques
 	if errors.Is(err, errNoSettings) {
 		return nil, err
 	}
+	alert := fromAlert(req.Headers)
 	resp := backend.NewQueryDataResponse()
 	for _, q := range req.Queries {
 		if err != nil { // invalid settings: show the reason on the panel
 			resp.Responses[q.RefID] = errorResponse(err)
 			continue
 		}
-		resp.Responses[q.RefID] = inst.query(ctx, q)
+		resp.Responses[q.RefID] = inst.query(ctx, q, alert)
 	}
 	return resp, nil
+}
+
+// fromAlert reports whether a request has the header of Grafana's alerting. Every user can
+// send it to /api/ds/query, so it must not give any advantage over other queries.
+func fromAlert(headers map[string]string) bool {
+	for name, value := range headers {
+		if strings.EqualFold(name, backend.FromAlertHeaderName) && value != "" && !strings.EqualFold(value, "false") {
+			return true
+		}
+	}
+	return false
 }
 
 // errorStatus is 502 for a failed Catalyst Center request. Every other error
@@ -78,7 +91,7 @@ func errorResponse(err error) backend.DataResponse {
 //  2. Resolves the selected sites.
 //  3. Fetches the data (Client handles pagination and retries).
 //  4. Transforms the API response into a Grafana data.Frame.
-func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.DataResponse {
+func (i *dsInstance) query(ctx context.Context, q backend.DataQuery, alert bool) backend.DataResponse {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
@@ -89,7 +102,7 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 	if err := qm.validate(); err != nil {
 		return errorResponse(err)
 	}
-	qm.TimeRange = q.TimeRange
+	qm.TimeRange, qm.fromAlert = q.TimeRange, alert
 	qm.QueryType = strings.TrimSpace(qm.QueryType)
 	qm.normalize()
 
@@ -107,6 +120,13 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 		return errorResponse(errResultTooLarge)
 	}
 	addNotices(frame, qm.notices)
+	if qm.dataAge > 0 {
+		if frame.Meta == nil {
+			frame.Meta = &data.FrameMeta{}
+		}
+		frame.Meta.Notices = append(frame.Meta.Notices, data.Notice{Severity: data.NoticeSeverityInfo,
+			Text: fmt.Sprintf("This data is up to %d seconds old, because another query with the same filters has read it. See \"Share results for\" in the data source settings.", int(math.Ceil(qm.dataAge.Seconds())))})
+	}
 	return backend.DataResponse{Frames: data.Frames{frame}}
 }
 
@@ -168,14 +188,22 @@ func (i *dsInstance) queryIssues(ctx context.Context, qm *QueryModel, refID stri
 	if qm.siteHierarchyIDs, siteNotice = i.issueSiteFilter(ctx, qm.SiteID); siteNotice != "" {
 		qm.notices = append(qm.notices, siteNotice)
 	}
-	issues, incomplete, err := i.client.FetchAllIssues(ctx, *qm, limit)
+	q := *qm // for the read, which can go on after this query
+	key := readKey{from: qm.TimeRange.From, to: qm.TimeRange.To,
+		params: apiIssues + " " + strconv.Itoa(limit) + "?" + buildAssuranceParamsFromQuery(q, 0, 0, issuesPageSize, 1).Encode()}
+	list, err := i.reads.get(ctx, qm, apiIssues, key, func(ctx context.Context) (rowList, error) {
+		issues, incomplete, err := i.client.FetchAllIssues(ctx, q, limit)
+		if incomplete && len(issues) < limit {
+			return rowList{rows: issues, notices: []string{"Catalyst Center did not return the complete list of issues."}}, err
+		}
+		return rowList{rows: issues, cut: incomplete}, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case incomplete && len(issues) < limit:
-		qm.notices = append(qm.notices, "Catalyst Center did not return the complete list of issues.")
-	case incomplete && cutNotice != "":
+	issues := list.rows
+	qm.notices = append(qm.notices, list.notices...)
+	if list.cut && cutNotice != "" {
 		qm.notices = append(qm.notices, cutNotice)
 	}
 	// Issues carry their site names. The site list is only a fallback, so it is

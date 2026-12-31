@@ -21,6 +21,7 @@ type dsInstance struct {
 	transport *http.Transport
 
 	summaries summaryState
+	reads     readCache
 }
 
 // newInstance is called by the SDK's instance manager for a new or changed
@@ -35,11 +36,15 @@ func newInstance(ctx context.Context, ds backend.DataSourceInstanceSettings) (in
 		return nil, err
 	}
 	client := NewClient(hc, s)
-	return &dsInstance{Settings: s, client: client, sites: NewSiteTranslator(client), transport: transport}, nil
+	return &dsInstance{Settings: s, client: client, sites: NewSiteTranslator(client), transport: transport,
+		reads: readCache{maxAge: s.CacheTime}}, nil
 }
 
 // Dispose is called by the instance manager after the instance was replaced.
-func (i *dsInstance) Dispose() { i.transport.CloseIdleConnections() }
+func (i *dsInstance) Dispose() {
+	i.reads.close()
+	i.transport.CloseIdleConnections()
+}
 
 // settingsProvider is the SDK's instance provider (cache key: datasource ID, UID
 // and namespace) with a stricter update check. The SDK only compares the update

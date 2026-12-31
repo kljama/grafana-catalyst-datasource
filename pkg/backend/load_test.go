@@ -1,16 +1,14 @@
 package backend
 
-// Request budget of whole dashboards: several panels, viewers and alert rules against a
-// Catalyst Center that enforces a rate limit. The time is simulated (testing/synctest), so
-// minutes of dashboard use take a moment. The file has to compile with the code of 1.6.0
-// too: the numbers "before" in docs/adr/0019 come from there.
+// Whole dashboards: several panels, viewers and alert rules against a Catalyst Center that
+// enforces a limit. The time is simulated.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,215 +18,78 @@ import (
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
-	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
 )
 
-// loadCC is a Catalyst Center in the process. It has issues, the sites of healthCC and a
-// rate limit for all requests together.
-type loadCC struct {
-	perMinute  int  // 0: no limit
-	fixed      bool // the limit counts per clock minute, not for the last 60 seconds
-	perAPI     bool // the limit counts for each API
-	retryAfter bool // a 429 has the header Retry-After
-	latency    time.Duration
-	issues     int
-	health     *healthCC
-	fail       func(r *http.Request) int
-
-	mu        sync.Mutex
-	accepted  map[string][]time.Time
-	sent      int
-	refused   int
-	running   int
-	perMinMax int // most accepted requests within 60 seconds
-	log       []string
-}
-
-func newLoadCC(areas, buildings, issues, perMinute int) *loadCC {
-	h := &healthCC{counts: map[string]int{}}
-	h.add(0, "Global", "global")
-	for i := range areas {
-		h.add(1, fmt.Sprintf("Area %05d", i), "area")
-	}
-	for i := range buildings {
-		h.add(2+i%areas, fmt.Sprintf("Building %05d", i), "building")
-	}
-	return &loadCC{perMinute: perMinute, latency: 300 * time.Millisecond, issues: issues, health: h, accepted: map[string][]time.Time{}}
-}
-
-func (c *loadCC) RoundTrip(r *http.Request) (*http.Response, error) {
-	api := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
-	answer := func(status int, body string, header http.Header) (*http.Response, error) {
-		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
-	}
-	c.mu.Lock()
-	c.sent++
-	c.log = append(c.log, api+"?"+r.URL.RawQuery)
-	now, key := time.Now(), ""
-	if c.perAPI {
-		key = api
-	}
-	start := now.Add(-time.Minute)
-	if c.fixed {
-		start = now.Truncate(time.Minute).Add(-1)
-	}
-	inWindow := slices.DeleteFunc(slices.Clone(c.accepted[key]), func(t time.Time) bool { return !t.After(start) })
-	if c.perMinute > 0 && len(inWindow) >= c.perMinute {
-		c.refused++
-		c.mu.Unlock()
-		h := http.Header{}
-		if c.retryAfter {
-			h.Set("Retry-After", strconv.Itoa(int(inWindow[0].Sub(start)/time.Second)+1))
-		}
-		time.Sleep(c.latency / 10)
-		return answer(http.StatusTooManyRequests, `{}`, h)
-	}
-	c.accepted[key] = append(inWindow, now)
-	c.perMinMax = max(c.perMinMax, len(c.accepted[key]))
-	c.mu.Unlock()
-
-	select {
-	case <-time.After(c.latency):
-	case <-r.Context().Done():
-		return nil, r.Context().Err()
-	}
-	if c.fail != nil {
-		if status := c.fail(r); status != 0 {
-			return answer(status, `{}`, http.Header{})
-		}
-	}
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
-	var rows []string
-	switch api {
-	case "token":
-		return answer(http.StatusOK, `{"Token":"token-of-the-load-test"}`, http.Header{})
-	case "assuranceIssues":
-		for i := offset; i < offset+limit && i <= c.issues; i++ {
-			rows = append(rows, fmt.Sprintf(`{"issueId":"I%d","name":"n","summary":"s","priority":"P1","status":"active","siteName":"S","siteHierarchy":"Global/S","mostRecentOccurredTime":%s}`, i, q.Get("endTime")))
-		}
-	default:
-		rows = c.health.rows(api, q)
-		rows = rows[min(offset-1, len(rows)):min(offset-1+limit, len(rows))]
-	}
-	return answer(http.StatusOK, `{"response":[`+strings.Join(rows, ",")+`]}`, http.Header{})
-}
-
-// loadManager holds one instance. The instance manager of the SDK has goroutines that
-// never end, which synctest does not allow.
-type loadManager struct{ inst *dsInstance }
-
-func (m loadManager) Get(context.Context, backend.PluginContext) (instancemgmt.Instance, error) {
-	return m.inst, nil
-}
-func (m loadManager) Do(context.Context, backend.PluginContext, instancemgmt.InstanceCallbackFunc) error {
-	return nil
-}
-
-func (c *loadCC) datasource(t *testing.T, settings string) *Datasource {
-	t.Helper()
-	inst, err := newInstance(context.Background(), backend.DataSourceInstanceSettings{ID: 1, UID: "load",
-		JSONData:                []byte(`{"baseUrl":"https://catalyst.example.com"` + settings + `}`),
-		DecryptedSecureJSONData: map[string]string{"username": "u", "password": "a-password"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := inst.(*dsInstance)
-	i.client.up.http.Transport = c
-	return &Datasource{im: loadManager{i}}
-}
-
-const loadRange = 6 * time.Hour
-
-func loadQuery(ctx context.Context, ds *Datasource, q string, alert bool) backend.DataResponse {
-	req := &backend.QueryDataRequest{PluginContext: backend.PluginContext{DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{}},
-		Queries: []backend.DataQuery{{RefID: "A", JSON: []byte(q), TimeRange: backend.TimeRange{From: time.Now().Add(-loadRange), To: time.Now()}}}}
-	if alert {
-		req.Headers = map[string]string{"FromAlert": "true"}
-	}
-	resp, err := ds.QueryData(ctx, req)
-	if err != nil {
-		return backend.DataResponse{Error: err}
-	}
-	return resp.Responses["A"]
-}
-
 // loadVariables does what the frontend does for the variables sites, devices and macs.
-func loadVariables(ctx context.Context, ds *Datasource) (ok bool) {
+func loadVariables(ctx context.Context, ds *Datasource) {
 	pc := backend.PluginContext{DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{}}
 	get := func(path, params string) *backend.CallResourceResponse {
 		s := &mockResourceSender{}
 		_ = ds.CallResource(ctx, &backend.CallResourceRequest{PluginContext: pc, Method: "GET", Path: path, URL: path + params}, s)
 		return s.resp
 	}
-	ok = true
-	var mu sync.Mutex
-	failed := func() { mu.Lock(); ok = false; mu.Unlock() }
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		if get("sites", "").Status != http.StatusOK {
-			failed()
-		}
-	})
+	wg.Go(func() { get("sites", "") })
 	to := time.Now()
 	for range 2 { // devices and macs
 		wg.Go(func() {
 			for offset := 1; offset <= 101; offset += 25 {
 				r := get("issues", fmt.Sprintf("?startTime=%d&endTime=%d&limit=25&offset=%d", to.Add(-24*time.Hour).UnixMilli(), to.UnixMilli(), offset))
 				var body struct{ Response []any }
-				if r.Status != http.StatusOK || json.Unmarshal(r.Body, &body) != nil {
-					failed()
-					return
-				}
-				if len(body.Response) < 25 {
+				if r.Status != http.StatusOK || json.Unmarshal(r.Body, &body) != nil || len(body.Response) < 25 {
 					return
 				}
 			}
 		})
 	}
 	wg.Wait()
-	return ok
 }
 
 // load is what the users of one data source do.
 type load struct {
 	name       string
 	sites      int
-	issues     int
 	panels     []string
-	variables  bool
-	viewers    []time.Duration // when each one opens the dashboard
-	alerts     []string        // rules, each evaluated once per minute
-	settings   string
-	server     func(*loadCC)
+	viewers    []time.Duration // when each one opens the dashboard, with variables
+	alerts     []string        // rules, each evaluated once per minute, 10 seconds apart
+	alertStart time.Duration   // when the first one is evaluated
+	checks     bool            // a Viewer runs Save & test every 11 seconds
 	perMinute  int
-	minPanels  int // successful panels in percent, at least
-	minAlerts  int
-	maxRefused int // requests with a 429, at most
-	maxSent    int // 0: not checked
+	server     func(*loadCC)
+	split      bool // rules have their own instance, as in Grafana 13.4.1
 }
 
 type loadResult struct {
 	panels, panelsOK, alerts, alertsOK int
-	variables, variablesOK             int
+	half                               int // results with half of the sites
+	sent, refused                      int
 	slowest                            time.Duration
-	total                              time.Duration
 	errors                             map[string]int
 }
 
-const loadMinutes = 5
+// loadMinutes is the simulated time.
+var loadMinutes = 5
+
+func init() {
+	if n, err := strconv.Atoi(os.Getenv("LOAD_MINUTES")); err == nil {
+		loadMinutes = n
+	}
+}
 
 // run simulates loadMinutes minutes. The dashboards refresh once per minute. As in Grafana,
 // a refresh cancels a query that still runs, and an alert rule has 30 seconds.
-func (l load) run(t *testing.T) (c *loadCC, res loadResult) {
+func (l load) run(t *testing.T, settings string) (res loadResult) {
 	res.errors = map[string]int{}
 	synctest.Test(t, func(t *testing.T) {
-		c = newLoadCC(max(1, l.sites/5), l.sites-l.sites/5, l.issues, l.perMinute)
+		c := newLoadCC(max(1, l.sites/5), l.sites-l.sites/5, 300, l.perMinute)
 		if l.server != nil {
 			l.server(c)
 		}
-		ds := c.datasource(t, l.settings)
+		ds := c.datasource(t, settings)
+		rules := ds
+		if l.split {
+			rules = c.datasource(t, settings)
+		}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		done := func(kind string, start time.Time, dr backend.DataResponse) {
@@ -239,58 +100,56 @@ func (l load) run(t *testing.T) (c *loadCC, res loadResult) {
 				n, ok = &res.alerts, &res.alertsOK
 			}
 			*n++
-			if dr.Error != nil {
+			switch {
+			case dr.Error != nil:
 				res.errors[kind+": "+dr.Error.Error()]++
-				return
-			}
-			*ok++
-			if kind == "panel" {
+			case frameHasNotice(dr, "are missing"): // 1.6.0 after a 429: no success
+				res.half++
+			default:
+				*ok++
 				res.slowest = max(res.slowest, time.Since(start))
-				res.total += time.Since(start)
 			}
 		}
 		for _, offset := range l.viewers {
 			wg.Go(func() {
 				time.Sleep(offset)
-				if l.variables {
-					ok := loadVariables(context.Background(), ds)
-					mu.Lock()
-					res.variables++
-					if ok {
-						res.variablesOK++
-					}
-					mu.Unlock()
-				}
+				loadVariables(context.Background(), ds)
 				for range loadMinutes {
-					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+					ctx, cancel := context.WithCancel(context.Background())
 					for _, q := range l.panels {
-						wg.Go(func() {
-							start := time.Now()
-							done("panel", start, loadQuery(ctx, ds, q, false))
-						})
+						wg.Go(func() { start := time.Now(); done("panel", start, loadQuery(ctx, ds, q, false)) })
 					}
-					<-ctx.Done()
+					time.Sleep(time.Minute)
 					cancel()
 				}
 			})
 		}
 		for n, q := range l.alerts {
 			wg.Go(func() {
-				time.Sleep(time.Duration(n*10) * time.Second)
+				time.Sleep(l.alertStart + time.Duration(n*10)*time.Second)
 				for range loadMinutes {
 					next := time.Now().Add(time.Minute)
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-					done("alert", time.Now(), loadQuery(ctx, ds, q, true))
+					start := time.Now()
+					done("alert", start, loadQuery(ctx, rules, q, true))
 					cancel()
 					time.Sleep(time.Until(next))
 				}
 			})
 		}
+		if l.checks {
+			wg.Go(func() {
+				for range loadMinutes * 60 / 11 {
+					time.Sleep(11 * time.Second)
+					_, _ = ds.CheckHealth(context.Background(), &backend.CheckHealthRequest{PluginContext: backend.PluginContext{DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{}}})
+				}
+			})
+		}
 		wg.Wait()
-		time.Sleep(10 * time.Minute) // nothing may be left in the background
-		synctest.Wait()
+		res.sent, res.refused = c.sent, c.refused
+		time.Sleep(10 * time.Minute) // synctest fails if something is left in the background
 	})
-	return c, res
+	return res
 }
 
 var (
@@ -306,56 +165,127 @@ var (
 		loadHealthNew,
 	}
 	loadAlerts = []string{`{"limit":100,"priority":["P1"]}`, loadHealthNew, loadHealthSave}
-)
 
-func loadRepeated(n int) (panels []string) {
-	for i := range n {
-		panels = append(panels, `{"limit":25,"siteId":["`+fakeUUID(2+i)+`"]}`)
-	}
-	return panels
-}
-
-var (
 	oneViewer   = []time.Duration{0}
 	fiveViewers = []time.Duration{0, 11 * time.Second, 23 * time.Second, 37 * time.Second, 52 * time.Second}
 )
 
-func loads() []load {
-	return []load{
-		{name: "overview, 1 viewer", sites: 500, issues: 300, panels: loadOverview, variables: true, viewers: oneViewer, perMinute: 50},
-		{name: "overview, 5 viewers", sites: 500, issues: 300, panels: loadOverview, variables: true, viewers: fiveViewers, perMinute: 50},
-		{name: "overview, 1 viewer, 3 alert rules", sites: 500, issues: 300, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, perMinute: 50},
-		{name: "overview, 200 sites, 5 viewers, 3 alert rules", sites: 200, issues: 300, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, perMinute: 50},
-		{name: "3 alert rules only", sites: 200, issues: 300, alerts: loadAlerts, perMinute: 50},
-		{name: "issue panel repeated for 20 sites, 3 viewers", sites: 200, issues: 300, panels: loadRepeated(20), viewers: fiveViewers[:3], perMinute: 50},
-		{name: "two different new-metric queries and issues", sites: 500, issues: 300, viewers: oneViewer, perMinute: 50, panels: []string{
-			loadHealthNew, `{"queryType":"siteHealth","metrics":["issueCount"],"siteType":["building"]}`, `{"limit":25}`}},
-		{name: "overview, 1 viewer, Retry-After", sites: 500, issues: 300, panels: loadOverview, variables: true, viewers: oneViewer, perMinute: 50, server: func(c *loadCC) { c.retryAfter = true }},
-		{name: "overview, 1 viewer, limit per clock minute", sites: 500, issues: 300, panels: loadOverview, variables: true, viewers: oneViewer, perMinute: 50, server: func(c *loadCC) { c.fixed = true }},
-		{name: "overview, 1 viewer, limit 100", sites: 500, issues: 300, panels: loadOverview, variables: true, viewers: oneViewer, perMinute: 100},
-		{name: "overview, 1 viewer, limit 25", sites: 500, issues: 300, panels: loadOverview, variables: true, viewers: oneViewer, perMinute: 25},
-		{name: "overview, 5 viewers, no limit", sites: 500, issues: 300, panels: loadOverview, variables: true, viewers: fiveViewers, perMinute: 0},
+func loads() (all []load) {
+	var repeated []string
+	for i := range 20 {
+		repeated = append(repeated, `{"limit":25,"siteId":["`+fakeUUID(2+i)+`"]}`)
 	}
+	perSecond := func(n int, retryAfter bool) func(*loadCC) {
+		return func(c *loadCC) { c.perMinute, c.window, c.fixed, c.retryAfter = n, time.Second, true, retryAfter }
+	}
+	for _, l := range []load{
+		{name: "no limit, 1 viewer", sites: 500, panels: loadOverview, viewers: oneViewer},
+		{name: "no limit, 5 viewers", sites: 500, panels: loadOverview, viewers: fiveViewers},
+		{name: "no limit, 5 viewers, rules", sites: 500, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts},
+		{name: "no limit, 3.7 s per answer, 1 viewer, a rule", sites: 200, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts[:1], server: func(c *loadCC) { c.latency = 3700 * time.Millisecond }},
+		{name: "50/min, 1 viewer", sites: 500, panels: loadOverview, viewers: oneViewer, perMinute: 50},
+		{name: "50/min, 5 viewers", sites: 500, panels: loadOverview, viewers: fiveViewers, perMinute: 50},
+		{name: "50/min, issue panel repeated for 20 sites, 3 viewers", sites: 200, panels: repeated, viewers: fiveViewers[:3], perMinute: 50},
+		{name: "50/min, rules only", sites: 500, alerts: loadAlerts, perMinute: 50},
+		{name: "50/min, 1 viewer, rules", sites: 500, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, perMinute: 50},
+		{name: "50/min, 5 viewers, rules", sites: 500, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, perMinute: 50},
+		{name: "50/min, 200 sites, 5 viewers, rules", sites: 200, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, perMinute: 50},
+		{name: "50/min, 1 viewer 5 s later, rules", sites: 500, panels: loadOverview, viewers: []time.Duration{5 * time.Second}, alerts: loadAlerts, perMinute: 50},
+		{name: "50/min, 1 viewer 35 s later, rules", sites: 500, panels: loadOverview, viewers: []time.Duration{35 * time.Second}, alerts: loadAlerts, perMinute: 50},
+		{name: "50/min, 1 viewer, rules 15 s later", sites: 500, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, alertStart: 15 * time.Second, perMinute: 50},
+		{name: "50/min, Retry-After, 1 viewer, rules", sites: 500, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, perMinute: 50, server: func(c *loadCC) { c.retryAfter = true }},
+		{name: "50 per clock minute, 1 viewer, rules", sites: 500, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, perMinute: 50, server: func(c *loadCC) { c.fixed = true }},
+		{name: "50/min per API, 1 viewer, rules", sites: 500, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, perMinute: 50, server: func(c *loadCC) { c.perAPI = true }},
+		{name: "25/min, 1 viewer, rules", sites: 500, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, perMinute: 25},
+		{name: "100/min, 1 viewer, rules", sites: 500, panels: loadOverview, viewers: oneViewer, alerts: loadAlerts, perMinute: 100},
+		{name: "100/min, 5 viewers, rules", sites: 500, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, perMinute: 100},
+		{name: "3/s, 5 viewers, rules", sites: 200, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, server: perSecond(3, false)},
+		{name: "3/s, Retry-After, 5 viewers, rules", sites: 200, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, server: perSecond(3, true)},
+		{name: "3 at once, 5 viewers, rules", sites: 200, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, server: func(c *loadCC) { c.atOnce = 3 }},
+		{name: "3 logins/min, Save & test, 5 viewers, rules", sites: 200, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, checks: true, perMinute: 3, server: func(c *loadCC) { c.only = "token" }},
+		{name: "20 issue requests/min, 5 viewers, rules", sites: 200, panels: loadOverview, viewers: fiveViewers, alerts: loadAlerts, perMinute: 20, server: func(c *loadCC) { c.only = "assuranceIssues" }},
+	} {
+		all = append(all, l)
+		if len(l.alerts) > 0 && len(l.viewers) > 0 {
+			l.name, l.split = l.name+", two instances", true
+			all = append(all, l)
+		}
+	}
+	return all
 }
 
-func (l load) report(t *testing.T, c *loadCC, r loadResult) {
-	mean := time.Duration(0)
-	if r.panelsOK > 0 {
-		mean = (r.total / time.Duration(r.panelsOK)).Round(100 * time.Millisecond)
+func panelsOK(r loadResult) int { return r.panelsOK }
+func alertsOK(r loadResult) int { return r.alertsOK }
+
+// loadRuns are several runs of the same load: the order at one moment is random.
+type loadRuns []loadResult
+
+func (s loadRuns) sum(f func(loadResult) int) (n int) {
+	for _, r := range s {
+		n += f(r)
 	}
-	t.Logf("LOAD | %s | %d/%d | %d/%d | %d/%d | %d | %d | %v | %v |", l.name, r.panelsOK, r.panels, r.alertsOK, r.alerts, r.variablesOK, r.variables,
-		c.sent, c.refused, mean, r.slowest.Round(100*time.Millisecond))
-	for e, n := range r.errors {
-		t.Logf("  %3d x %s", n, e)
-	}
+	return n
 }
 
-// The numbers of docs/adr/0019.
+// spread returns the lowest and the highest result.
+func (s loadRuns) spread(f func(loadResult) int) string {
+	var all []int
+	for _, r := range s {
+		all = append(all, f(r))
+	}
+	if low, high := slices.Min(all), slices.Max(all); low != high {
+		return fmt.Sprintf("%d-%d", low, high)
+	}
+	return strconv.Itoa(all[0])
+}
+
+// Sharing costs nobody anything: without a limit nothing fails or gets slower, and at a limit
+// at least as much succeeds, with fewer requests. cacheSeconds 0 sends what 1.6.0 sent. Single
+// loads can differ a little, because the order at one moment is random. TestLoadNumbers runs
+// all loads.
 func TestLoad(t *testing.T) {
+	names := []string{"no limit, 1 viewer", "no limit, 5 viewers, rules, two instances", "no limit, 3.7 s per answer, 1 viewer, a rule",
+		"50/min, 5 viewers, rules", "50/min, 200 sites, 5 viewers, rules, two instances", "3/s, Retry-After, 5 viewers, rules"}
+	off, on := map[bool]int{}, map[bool]int{} // successful alerts (true) and panels
 	for _, l := range loads() {
-		t.Run(l.name, func(t *testing.T) {
-			c, r := l.run(t)
-			l.report(t, c, r)
-		})
+		if !slices.Contains(names, l.name) {
+			continue
+		}
+		a, b := l.run(t, `,"cacheSeconds":0`), l.run(t, "")
+		t.Logf("%s: panels %d -> %d of %d, alerts %d -> %d of %d, requests %d -> %d, slowest %s -> %s", l.name,
+			a.panelsOK, b.panelsOK, b.panels, a.alertsOK, b.alertsOK, b.alerts, a.sent, b.sent, a.slowest, b.slowest)
+		wrong := b.panelsOK < a.panelsOK || b.alertsOK < a.alertsOK-1 || b.sent > a.sent || b.half > 0
+		if strings.HasPrefix(l.name, "no limit") {
+			wrong = b.panelsOK != b.panels || b.alertsOK != b.alerts || b.slowest > a.slowest || b.sent > a.sent
+		}
+		if wrong {
+			t.Errorf("%s: %+v, without sharing %+v", l.name, b, a)
+		}
+		off[false], off[true] = off[false]+a.panelsOK, off[true]+a.alertsOK
+		on[false], on[true] = on[false]+b.panelsOK, on[true]+b.alertsOK
+	}
+	if on[false] < off[false]*5/4 || on[true] < off[true] {
+		t.Errorf("all: %d panels and %d alerts, without sharing %d and %d", on[false], on[true], off[false], off[true])
+	}
+}
+
+// TestLoadNumbers prints the numbers of docs/adr/0019. LOAD_RUNS is the number of runs. With
+// LOAD_SWEEP, the rules of each run start at another second of the minute.
+func TestLoadNumbers(t *testing.T) {
+	runs, _ := strconv.Atoi(os.Getenv("LOAD_RUNS"))
+	if runs == 0 {
+		t.Skip("LOAD_RUNS is not set")
+	}
+	for _, l := range loads() {
+		var s loadRuns
+		for n := range runs {
+			if os.Getenv("LOAD_SWEEP") != "" {
+				l.alertStart = time.Duration(n) * time.Minute / time.Duration(runs)
+			}
+			s = append(s, l.run(t, ""))
+		}
+		mean := func(f func(loadResult) int) float64 { return float64(s.sum(f)) / float64(runs) }
+		t.Logf("LOAD | %s | %s/%d (%.1f) | %s/%d (%.1f) | %s | %s | %s |", l.name, s.spread(panelsOK), s[0].panels, mean(panelsOK), s.spread(alertsOK), s[0].alerts, mean(alertsOK),
+			s.spread(func(r loadResult) int { return r.half }), s.spread(func(r loadResult) int { return r.sent }), s.spread(func(r loadResult) int { return r.refused }))
 	}
 }

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 )
@@ -33,6 +35,8 @@ type InstanceSettings struct {
 	Password string
 	// APIToken allows for manual override of the token, bypassing username/password auth.
 	APIToken string
+	// CacheTime is how long panels share a list. 0: not at all (ADR-0019).
+	CacheTime time.Duration
 	// sdkSettings are the checked settings for the plugin SDK.
 	sdkSettings json.RawMessage
 }
@@ -44,6 +48,7 @@ var settingKinds = map[string]string{
 	"baseUrl":            "a text",
 	"insecureSkipVerify": "true or false",
 	"allowInsecureHttp":  "true or false",
+	"cacheSeconds":       "a number",
 
 	// Read by the SDK and used by this plugin.
 	"tlsAuthWithCACert":         "true or false",
@@ -76,8 +81,8 @@ var settingKinds = map[string]string{
 	"sigV4Profile":       "a text",
 }
 
-// strictSettings decide where the credentials go and how the connection is secured.
-// A value of the wrong type is an error, because the user believes that it is in
+// strictSettings decide where the credentials go, how the connection is secured and how old
+// data can be. A value of the wrong type is an error, because the user believes that it is in
 // effect. The other settings have no effect here or a safe default. Version 1.0.5
 // did not read them, so a wrong type is ignored, with a warning in the log.
 var strictSettings = map[string]bool{
@@ -86,6 +91,7 @@ var strictSettings = map[string]bool{
 	"allowInsecureHttp":  true,
 	"tlsAuthWithCACert":  true,
 	"serverName":         true,
+	"cacheSeconds":       true,
 }
 
 // isFalse reports whether a value that is not a boolean clearly means false:
@@ -169,6 +175,7 @@ var (
 	errCACertMissing   = errors.New("a custom CA certificate is enabled (jsonData.tlsAuthWithCACert), but none is stored; add the CA certificate or turn the option off")
 	errAPITokenInvalid = errors.New("the API token contains characters that are not allowed in an HTTP header")
 	errSettingsInvalid = errors.New("the data source settings are not valid JSON")
+	errCacheSeconds    = fmt.Errorf("the data source setting jsonData.cacheSeconds must be a whole number from 0 to %d", maxCacheTime/time.Second)
 )
 
 // ParseInstanceSettings unmarshals and validates the datasource instance settings
@@ -208,6 +215,13 @@ func ParseInstanceSettings(jsonData json.RawMessage, secureData map[string]strin
 		if c < 0x20 || c == 0x7f {
 			return nil, errAPITokenInvalid
 		}
+	}
+	s.CacheTime = defaultCacheTime
+	if v, ok := known["cacheSeconds"].(float64); ok {
+		if v != math.Trunc(v) || v < 0 || v > maxCacheTime.Seconds() {
+			return nil, errCacheSeconds
+		}
+		s.CacheTime = time.Duration(v) * time.Second
 	}
 	if s.sdkSettings, err = json.Marshal(known); err != nil {
 		return nil, errSettingsInvalid
@@ -267,7 +281,7 @@ func dnacPrefix(p string) string {
 
 // API paths of Catalyst Center.
 const (
-	tokenPath      = "/dna/system/api/v1/auth/token"
+	loginPath      = "/dna/system/api/v1/auth/token"
 	issuesPath     = "/dna/data/api/v1/assuranceIssues"
 	sitesPath      = "/dna/intent/api/v1/sites"
 	siteHealthPath = "/dna/intent/api/v1/site-health"
@@ -287,7 +301,7 @@ func endpointURL(base, path string) (string, error) {
 
 // TokenURL constructs the full URL for the authentication token endpoint,
 // preserving any reverse proxy prefix from the base URL.
-func TokenURL(base string) (string, error) { return endpointURL(base, tokenPath) }
+func TokenURL(base string) (string, error) { return endpointURL(base, loginPath) }
 
 // IssuesURL constructs the full URL for the issues/alerts endpoint,
 // preserving any reverse proxy prefix.

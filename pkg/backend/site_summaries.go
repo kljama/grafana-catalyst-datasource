@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -28,6 +29,7 @@ type summaryState struct {
 
 // summaryFetch is one running read of all pages for one filter.
 type summaryFetch struct {
+	started time.Time
 	done    chan struct{}
 	cancel  context.CancelFunc
 	waiting int // callers; the read stops if none is left
@@ -57,15 +59,15 @@ func (s *summaryState) remember(err error) {
 	s.absent, s.absentUntil = err, time.Now().Add(failureCacheTime)
 }
 
-// fetch runs read once for all callers that want the same key at the same time. The rows
-// are shared: callers must not change them. Unlike shared(), it stops if all callers have
-// given up, because it can be 40 requests.
-func (s *summaryState) fetch(ctx context.Context, key string, read func(context.Context) ([]map[string]any, error)) ([]map[string]any, error) {
+// fetch runs read once for all callers that want the same key at the same time, and returns
+// when the read began. The rows are shared: callers must not change them. Unlike shared(),
+// it stops if all callers have given up, because it can be 40 requests.
+func (s *summaryState) fetch(ctx context.Context, key string, read func(context.Context) ([]map[string]any, error)) ([]map[string]any, time.Time, error) {
 	s.mu.Lock()
 	f := s.running[key]
 	if f == nil {
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), summariesTimeout)
-		f = &summaryFetch{done: make(chan struct{}), cancel: cancel}
+		f = &summaryFetch{started: time.Now(), done: make(chan struct{}), cancel: cancel}
 		if s.running == nil {
 			s.running = map[string]*summaryFetch{}
 		}
@@ -87,7 +89,7 @@ func (s *summaryState) fetch(ctx context.Context, key string, read func(context.
 
 	select {
 	case <-f.done:
-		return f.rows, f.err
+		return f.rows, f.started, f.err
 	case <-ctx.Done():
 	}
 	s.mu.Lock()
@@ -96,7 +98,7 @@ func (s *summaryState) fetch(ctx context.Context, key string, read func(context.
 		f.cancel()
 		s.forget(key, f) // a new caller must not wait for the cancelled read
 	}
-	return nil, &apiError{api: apiHealthSummaries, msg: "did not answer in time", cause: ctx.Err(), unsent: true}
+	return nil, f.started, &apiError{api: apiHealthSummaries, msg: "did not answer in time", cause: ctx.Err(), unsent: true}
 }
 
 func (s *summaryState) finish(key string, f *summaryFetch) {
@@ -160,14 +162,25 @@ func (i *dsInstance) healthSummaries(ctx context.Context, qm *QueryModel) ([]map
 	if err != nil {
 		return nil, err
 	}
-	all, err := i.summaries.fetch(ctx, filter.Encode(), func(ctx context.Context) ([]map[string]any, error) {
-		rows, err := i.readSummaries(ctx, filter)
-		i.summaries.remember(err)
-		return rows, err
+	// Without an end, the range matters for the issue counts only, and moves on.
+	params, key := maps.Clone(filter), readKey{}
+	if !filter.Has("endTime") {
+		params.Del("startTime")
+		key.from, key.to = qm.TimeRange.From, qm.TimeRange.To
+	}
+	key.params = apiHealthSummaries + "?" + params.Encode()
+	list, err := i.reads.get(ctx, qm, apiHealthSummaries, key, func(ctx context.Context) (rowList, error) {
+		rows, started, err := i.summaries.fetch(ctx, filter.Encode(), func(ctx context.Context) ([]map[string]any, error) {
+			rows, err := i.readSummaries(ctx, filter)
+			i.summaries.remember(err)
+			return rows, err
+		})
+		return rowList{rows: rows, started: started}, err
 	})
 	if err != nil {
 		return nil, err
 	}
+	all := list.rows
 	qm.notices = append(qm.notices, notices...)
 
 	var selected map[string]bool
