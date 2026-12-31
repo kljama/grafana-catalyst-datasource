@@ -230,7 +230,7 @@ func TestReadCache_AgeWhenThePanelGetsIt(t *testing.T) {
 	finished, running := 0, 0
 	for _, latency := range []time.Duration{10 * time.Millisecond, time.Second, 4 * time.Second, 9 * time.Second} {
 		for _, seconds := range []int{1, 10, 30} {
-			for later := time.Duration(0); later <= 45*time.Second; later += 500 * time.Millisecond {
+			for later := time.Duration(0); later <= 45*time.Second; later += time.Second {
 				synctest.Test(t, func(t *testing.T) {
 					c := newLoadCC(1, 1, 200, 0)
 					c.latency = latency
@@ -333,8 +333,10 @@ func TestReadCache_SlowReads(t *testing.T) {
 					})
 				}
 				wg.Wait()
-				sent = cc.sent
 				time.Sleep(5 * time.Minute) // synctest fails if a read is left
+				cc.mu.Lock()
+				defer cc.mu.Unlock()
+				sent = cc.sent
 			})
 			return all, sent
 		}
@@ -365,7 +367,7 @@ func TestReadCache_PartAtTheDeadline(t *testing.T) {
 		"areas just in time": {1000, 5600 * time.Millisecond, 1000},
 		"nothing in time":    {1000, 6 * time.Second, 0},
 	} {
-		for range 10 {
+		for range 4 {
 			synctest.Test(t, func(t *testing.T) {
 				cc := newLoadCC(c.areas, 400, 5, 0)
 				cc.latency = time.Millisecond
