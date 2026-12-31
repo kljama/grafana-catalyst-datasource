@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.7.0] - unreleased
+
+Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
+
+This release lets panels share results, so that dashboards need fewer requests to Catalyst Center. It was tested with a simulated server. The request limit of a real Catalyst Center was not measured.
+
+### Before you update
+Saved panels, variables and alert rules keep their rows, columns and values. What changes:
+
+- **Panels can show data that is up to 30 seconds old,** because panels and viewers with the same query share a result. A notice on the panel names the age. Set "Share results for" to 0 to turn this off. Alert rules always read for themselves.
+- **A site health query without a site type is an error if Catalyst Center refuses one of its two lists with 429.** Before, it showed the other half of the sites with a notice, and an alert rule worked with half of the data. Such a rule now goes to its error state.
+
+### Known limits
+- **At the request limit of Catalyst Center, panels and alert rules can fail,** as before. Alert rules have no priority. In a simulation with 50 requests per minute, 500 sites and one dashboard, only about 2 of 15 evaluations of three alert rules worked, both in 1.6.0 and now. Keep the requests of dashboards and rules together below the limit: select sites or one site type, or refresh less often.
+- **If the requests of dashboards and rules are just at the limit, chance decides which query fails.** In one simulated case, alert rules had slightly fewer successes than in 1.6.0 (11.6 instead of 12.2 of 15), and panels slightly more.
+
+### Added
+- **Setting "Share results for"** (`cacheSeconds`), 0 to 300 seconds, default 30.
+- **The build manifest of the backend** is part of the zip.
+
+### Changed
+- **Equal queries of panels and viewers are sent once.** In a simulation with 5 viewers, 500 sites and no request limit, a dashboard needed 512 instead of 1628 requests in 5 minutes. With a limit of 50 requests per minute, 86 instead of 27 of 175 panel queries worked.
+
+### Fixed
+- **The help link** in the data source settings leads to the description of the settings.
+
+### Removed
+- The unused field `enrich` of new queries. Saved queries with it work as before.
+
 ## [1.6.0] - 2026-12-31
 
 Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.

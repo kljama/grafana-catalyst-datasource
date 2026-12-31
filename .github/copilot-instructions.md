@@ -25,11 +25,10 @@ The project uses a standard Grafana plugin architecture.
 
 | Path | Purpose | Technologies |
 | :--- | :--- | :--- |
-| `cmd/grafana-catalyst-datasource/` | Backend application entry point | Go >= 1.21 |
-| `pkg/backend/` | Backend logic, authentication, parameter building, and models | Go >= 1.21, Grafana Plugin SDK for Go |
+| `cmd/grafana-catalyst-datasource/` | Backend application entry point | Go (version in `go.mod`) |
+| `pkg/backend/` | Backend logic, authentication, parameter building, and models | Go, Grafana Plugin SDK for Go |
 | `src/` | Frontend plugin source code | TypeScript 5.5, React 18 |
 | `src/components/` | UI components for configuration, panels, and variables | `@grafana/ui` |
-| `tests/` | End-to-end tests | Playwright |
 | `Magefile.go` | Backend build automation targets | Mage |
 | `create_release.sh` | Local packaging script for testing | Bash |
 | `docker-compose.yaml` | Local Grafana environment for development | Docker Compose |
@@ -54,7 +53,7 @@ Always align plugin communication with official Cisco Catalyst Center API standa
 Catalyst Center organizes endpoints by domain:
 - **Authentication API:** `/dna/system/api/v1/auth/token`
 - **Assurance Issues API:** `/dna/data/api/v1/assuranceIssues`
-- **Intent Site API:** `/dna/intent/api/v2/site`
+- **Intent Site API:** `/dna/intent/api/v1/sites`
 - **Site Health Summaries API:** `/dna/data/api/v1/siteHealthSummaries`
 - **Older Site Health API:** `/dna/intent/api/v1/site-health` (default, ADR-0018)
 
@@ -112,12 +111,12 @@ Follow Catalyst Center parameter naming and type rules:
 
 ### 3.5 Rate Limiting and Performance Rules
 
-- Catalyst Center enforces rate limits per endpoint (commonly 100 calls per minute; varies from 20 to 500 calls per minute).
+- Catalyst Center enforces rate limits. The numbers are not documented for these APIs and were not measured, so the plugin has no request budget (ADR-0020).
 - **Avoid N+1 Requests:** Do not make single API calls per issue row.
-- **Batch Resolution:** Query `/dna/intent/api/v1/site` with comma-separated IDs (`?siteId=id1,id2,id3`) to resolve multiple site names in one call.
+- **Shared Lists:** Panels read lists with `readCache.get` (`read_cache.go`, ADR-0019). Never change shared rows. A query with the header `FromAlert` always reads itself.
 - **Debounce Frontend Inputs:** Debounce query inputs for 400 milliseconds to reduce API load.
 - **Limit Variable Lookups:** Restrict template variable issue lookups to 5 pages (`MAX_PAGES = 5`).
-- **HTTP 429 Handling:** Respect HTTP 429 (Too Many Requests) responses. Do not immediately retry without backoff.
+- **HTTP 429 Handling:** `request.go` retries once if `Retry-After` is at most 10 seconds. Do not add other retries.
 
 ### 3.6 Response Payload Handling
 
@@ -142,7 +141,7 @@ Follow Catalyst Center parameter naming and type rules:
 - `400 Bad Request`: Query parameters or UUID formats are invalid. Return an error message.
 - `401 Unauthorized`: Token expired or credentials invalid. Invalidate token cache, acquire a new token, and retry the request once.
 - `403 Forbidden`: The account lacks permissions. Do not log in again.
-- `429 Too Many Requests`: Retry once if `Retry-After` is at most 10 seconds, otherwise return a rate-limit error.
+- `429 Too Many Requests`: Retry once if `Retry-After` is at most 10 seconds, otherwise return a rate-limit error, never a partial result.
 - `5xx Server Error`: Return an error with API name, status and numeric `errorCode`. Never show or log upstream text above DEBUG level (ADR-0008).
 
 ---
@@ -227,6 +226,7 @@ All frontend code lives in `src/`.
   - `tlsAuthWithCACert`, `tlsCACert` (secure), `serverName`: Verified TLS with a private CA.
   - `username` and `password`: Secure fields used to obtain `X-Auth-Token`.
   - `apiToken`: Optional secure field to provide a pre-issued `X-Auth-Token`.
+  - `cacheSeconds`: How long panels share results (ADR-0019).
 - **Base URL Rule:** Do not append `/dna` or `/dna/intent/api` to `baseUrl`. The backend appends all API paths automatically.
 
 ### 5.4 Panel Query Editor (`QueryEditor.tsx`)
@@ -244,7 +244,6 @@ All frontend code lives in `src/`.
   - `issueStatus`: Single-select (`ACTIVE`, `RESOLVED`, `IGNORED`).
   - `aiDriven`: Single-select (`Any`, `True`, `False`).
   - `limit`: Maximum row count (default 100, at most 1000).
-  - `enrich`: Switch labeled "Fetch full details" to enable backend site name enrichment.
 
 ### 5.5 Template Variable Editor (`VariableQueryEditor.tsx` and `datasource.ts`)
 
@@ -264,7 +263,7 @@ All frontend code lives in `src/`.
 
 - **Git**
 - **Node.js >= 22** and **npm**
-- **Go >= 1.21**
+- **Go** (version in `go.mod`)
 - **Docker** with the Compose plugin
 - CLI utilities: `zip`, `awk`, `sed`, `jq`
 

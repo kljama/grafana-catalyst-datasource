@@ -1,6 +1,6 @@
 # 0007: Limits for queries and answers
 
-Status: accepted (2026-12-30), extended by 0017 (values per query) and 0018 (site health summaries, length of the parameters)
+Status: accepted (2026-12-30), extended by 0017 (values per query), 0018 (site health summaries, length of the parameters) and 0019 (shared lists)
 
 **Context.** All users share one service account and its request budget, and all organizations share one plugin process. A single query could cause thousands of requests, and a single answer could fill the memory.
 
@@ -28,6 +28,7 @@ Status: accepted (2026-12-30), extended by 0017 (values per query) and 0018 (sit
 | Login because of a 401 | once in 30 s | error |
 | Login of the health check | once in 10 s | the last good login counts |
 | 429 | one retry if `Retry-After` is at most 10 s | error |
+| Lists that panels share | 32 MiB in memory, estimated, and 200 lists per data source (0019) | the oldest are dropped |
 
 **Memory.** A limit on the size of an answer does not limit memory: a gzip answer of 64 KB with `[0,0,...]` or `[{},{},...]` needed 5 GB when it was decoded as a whole. List elements are therefore decoded one by one, and reading stops at the requested number. An element that is not an object is an error. Lists and objects inside an element are not kept, because no column shows them.
 

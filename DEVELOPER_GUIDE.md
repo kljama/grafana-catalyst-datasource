@@ -59,8 +59,7 @@ The plugin follows a **backend-driven architecture** where:
 │   ├── datasource.ts       # Main datasource class
 │   ├── types.ts           # TypeScript type definitions
 │   ├── errors.ts          # Error handling utilities
-│   ├── validation.ts      # Configuration & query validation
-│   ├── cache.ts           # In-memory caching with TTL
+│   ├── validation.ts      # Configuration validation
 │   ├── logger.ts          # Structured logging
 │   └── module.ts          # Plugin registration
 │
@@ -70,6 +69,7 @@ The plugin follows a **backend-driven architecture** where:
 │   ├── settings.go        # Settings and base URL checks
 │   ├── httpclient.go      # HTTP client, TLS, redirects
 │   ├── request.go         # Single requests, retries, error texts
+│   ├── read_cache.go      # Lists that panels share (ADR-0019)
 │   ├── client.go          # Paged lists
 │   ├── limits.go          # All limits (ADR-0007)
 │   ├── site_translator.go # Site list cache
@@ -79,10 +79,6 @@ The plugin follows a **backend-driven architecture** where:
 │   └── *_test.go          # Unit tests
 │
 ├── docs/adr/              # Architecture decisions
-│
-├── tests/                 # E2E tests
-│   ├── configEditor.spec.ts
-│   └── queryEditor.spec.ts
 │
 ├── .config/              # Build configuration
 │   └── webpack/          # Webpack config
@@ -97,7 +93,7 @@ The plugin follows a **backend-driven architecture** where:
 ### Prerequisites
 
 - Node.js ≥ 22
-- Go ≥ 1.21
+- Go ≥ 1.27 (version in `go.mod`)
 - Docker with Compose plugin
 - npm or yarn
 
@@ -128,6 +124,7 @@ This starts webpack in watch mode. Changes to TypeScript/React files will automa
 #### Option 2: Full stack with Grafana
 
 ```bash
+npm run build && go run github.com/magefile/mage   # the container uses dist/
 docker compose up --build
 ```
 
@@ -136,7 +133,11 @@ This starts:
 - Plugin automatically provisioned
 - Backend plugin running in the container
 
-Access Grafana and the datasource will be pre-configured.
+The data source comes from `provisioning/` and reads `CATALYST_URL`, `CATALYST_USER` and `CATALYST_PASSWORD` from your environment. Do not write credentials into the file.
+
+With `DEVELOPMENT=true docker compose up --build`, the container builds the backend with debug information whenever a file in `pkg/` or `cmd/` changes, and delve listens on port 2345. This writes to your `dist/`: build again before you package.
+
+The backend is built for linux/amd64 only (ADR-0021). On other machines Docker has to emulate it.
 
 ---
 
@@ -155,13 +156,6 @@ npm run test:watch
 npm run test:ci
 ```
 
-Current test coverage:
-- **82+ unit tests** covering:
-  - Error handling (errors.test.ts)
-  - Validation (validation.test.ts)
-  - Caching (cache.test.ts)
-  - DataSource class (datasource.test.ts)
-
 ### Unit Tests (Backend)
 
 ```bash
@@ -172,14 +166,10 @@ go test ./pkg/backend/... -v
 go test ./pkg/backend/... -cover
 ```
 
-### E2E Tests
+`TestLoad` simulates whole dashboards against a server with a request limit. This prints the numbers of ADR-0019, in about 6 minutes:
 
 ```bash
-# Run Playwright E2E tests
-npm run e2e
-
-# Run in UI mode for debugging
-npx playwright test --ui
+LOAD_RUNS=30 LOAD_SWEEP=1 go test ./pkg/backend -run '^TestLoadNumbers$' -v | grep LOAD
 ```
 
 ---
@@ -241,22 +231,13 @@ Structured error types for better user feedback:
 
 Helper functions:
 - `parseError()`: Converts raw errors to CatalystError types
-- `formatErrorMessage()`: Formats errors for user display
 
 #### Validation (`src/validation.ts`)
 
 Input validation utilities:
 - `validateConfig()`: Validates datasource configuration
-- `validateQuery()`: Validates query parameters
-- `assertValidConfig()`: Throws if config is invalid
-- `assertValidQuery()`: Throws if query is invalid
 
-#### Cache (`src/cache.ts`)
-
-Simple in-memory cache with TTL:
-- `SimpleCache<T>`: Generic cache class
-- Automatic expiration
-- Cache key generation utilities
+Queries are checked in the backend only.
 
 #### Logger (`src/logger.ts`)
 
@@ -286,6 +267,12 @@ Token acquisition and caching:
 - A failed login is not repeated for 30 seconds
 - A 401 of one API blocks only this API (ADR-0007)
 - Fallback TTL when expiry not provided
+
+#### Shared lists (`pkg/backend/read_cache.go`)
+
+- `readCache.get()` runs equal reads of panels once and keeps complete lists for `cacheSeconds`
+- The rows are shared: never change them, copy them first
+- A query with the header `FromAlert` does not use it
 
 #### Models (`pkg/backend/model.go`)
 
