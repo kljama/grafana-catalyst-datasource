@@ -737,6 +737,14 @@ describe('QueryEditor', () => {
     }
     expect(new Set(SITE_HEALTH_METRICS.map((m) => m.value)).size).toBe(SITE_HEALTH_METRICS.length);
     expect(SITE_HEALTH_METRICS.map((m) => m.value)).toEqual(expect.arrayContaining(DEFAULT_HEALTH_METRICS));
+    // The description says which metrics cost more requests or exclude each other.
+    const names = (list: string): string[] => go.split(`${list} = []string{`)[1].split('}')[0].match(/\w+/g) ?? [];
+    for (const { value, description } of SITE_HEALTH_METRICS) {
+      expect([value, /^Summaries API/.test(description ?? '')]).toEqual([value, names('summaryOnly').includes(value!)]);
+      expect([value, /^Older API/.test(description ?? '')]).toEqual([value, names('siteHealthOnly').includes(value!)]);
+    }
+    // A new panel must work on a system of any size.
+    expect(DEFAULT_HEALTH_METRICS.filter((m) => names('summaryOnly').includes(m))).toEqual([]);
   });
 
   describe('Query Type display', () => {

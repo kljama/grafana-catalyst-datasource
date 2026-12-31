@@ -336,8 +336,10 @@ describe('DataSource', () => {
       expect(apply({})[key]).toBeUndefined();
     });
 
-    it('does not send the labels of the picker as names', () => {
-      expect(apply({ siteId: ['$sites'], siteName: ['$sites'] }).siteName).toBeUndefined();
+    // Saved panels depend on it: see "HQ of Wien, also a name" in site_health_1.5.0.json.
+    it('sends the labels of the picker as names, like 1.5.0', () => {
+      expect(apply({ siteId: ['u4'], siteName: ['HQ'] })).toMatchObject({ siteId: ['u4'], siteName: ['HQ'] });
+      expect(apply({ siteId: ['$one'], siteName: ['$one'] })).toMatchObject({ siteId: ['s3'], siteName: ['s3'] });
       expect(apply({ siteId: ['$none'], siteName: ['$none'] })).toMatchObject({ siteId: [], siteName: [] });
     });
   });

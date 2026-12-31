@@ -171,7 +171,7 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
           <InlineField
             label="Site Type"
             labelWidth={LABEL_WIDTH}
-            tooltip="Without a type: areas and buildings, and floors that are selected in Site. An area includes the devices of its buildings, so select one type before you add up values."
+            tooltip="Without a type: areas and buildings. An area includes the devices of its buildings, so select one type before you add up values. Floors come from the site health summaries API."
           >
             <ListPicker
               label="Site Type"
@@ -181,12 +181,14 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               placeholder="Area and building"
             />
           </InlineField>
-          {sitePicker('Includes all sites below the selected site. Global shows all sites.')}
+          {sitePicker(
+            'Shows the selected site and the sites directly below it. With a metric of the site health summaries API, for example Issues, it shows all sites below, and Global shows all sites.'
+          )}
           {textInput('Parent Site', 'parentSiteName', 'Filter by parent site name', 'Shows only the sites directly below this one.')}
           <InlineField
             label="Metrics"
             labelWidth={LABEL_WIDTH}
-            tooltip="Each metric is a column. Without a selection, the table has all columns of the older site health API."
+            tooltip="Each metric is a column. Without a selection, the table has all columns of the older site health API. Metrics marked with Summaries API switch the whole query to that API: one request per 20 sites instead of 50, at most 800 sites, and an error if it fails."
           >
             <ListPicker
               label="Metrics"

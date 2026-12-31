@@ -105,12 +105,24 @@ The table has these columns:
 
 The table has one row per site with the latest values at the end of the time range. The issue counts cover the time range, at most 180 days.
 
-- **Site Type**: Area, building or floor. Without a type: areas and buildings, and floors that are selected in Site. An area includes the devices of its buildings, so select one type before you add up values.
-- **Site**: One or more sites, each with all sites below it.
-- **Parent Site**: Only the sites directly below this one.
+- **Site Type**: Area or building, or floor (only in the site health summaries API). Without a type: areas and buildings. An area includes the devices of its buildings, so select one type before you add up values.
+- **Site**: One or more sites. Which sites below them are shown depends on the API, see the table.
+- **Parent Site**: Only the sites directly below this one. A name or a path.
 - **Metrics**: Each metric is a column. Without a selection, the table has all columns of the older site health API.
 
-The plugin uses the site health summaries API. Some metrics, such as Network Health Average, exist only in the older API. A query that contains one of them is answered by the older API completely; metrics that it does not have, such as the issue counts, are then empty, with a notice. Put them into a second query.
+The metrics decide which API of Catalyst Center answers the query. The query inspector shows it.
+
+| | Older site health API | Site health summaries API |
+|---|---|---|
+| Used for | all queries that do not need the other one, also saved ones | a metric that only this API has, or floors |
+| Its own metrics | health scores such as Network Health Average | issue counts, client data usage, percentages per device type |
+| Selected site | itself and the sites directly below it, no floors | itself and all sites below it; floors if they are selected; Global means all sites |
+| Rows "All Sites" and "All Buildings" | yes, they count every site a second time | no |
+| Requests | 1 per 50 sites | 1 per 20 sites |
+| Largest result | 10,000 sites per type | 800 sites, more is an error |
+| If it fails | error, or a notice if only one site type is missing | error |
+
+A query cannot have metrics that only one of the APIs has from both. Use two queries and join them by `siteId`. For an alert rule on issue counts of a large system, select sites or one site type.
 
 ---
 
@@ -126,7 +138,7 @@ Use the following functions in the Variable Query Editor to create dynamic filte
 
 `devices` and `macs` use the time range of the dashboard, at least 24 hours. Set the variable to refresh on time range change.
 
-All pickers of the query editor offer the dashboard variables. Variables with several values and "All" work in every filter except Parent Site. "All" of `devices` and `macs` means the listed values; enter `*` as custom "All" value to remove the filter. At most 50 sites can be selected; sites below other selected sites do not count.
+All pickers of the query editor offer the dashboard variables. Variables with several values and "All" work in every filter except Parent Site. "All" of `devices` and `macs` means the listed values; enter `*` as custom "All" value to remove the filter. `*` removes the filter also if it is one of several values. At most 50 sites can be selected; sites below other selected sites do not count. A panel that is repeated over `sites` runs once for every site: limit the variable with a search text.
 
 A variable with an empty value, for example an empty text box or a query variable without options, removes its filter: the panel then shows the data of **all** sites (or devices, or MAC addresses), without a notice. A filter with a variable that does not exist is not removed: depending on the field, the panel shows an error or an empty table.
 
@@ -155,7 +167,9 @@ Common messages:
 - **a site ID of the query contains the wildcard \***: Use complete site IDs. A single `*` means all sites.
 - **returned 404 Not Found: check the base URL**: The server does not have this API at the configured address. A path in the base URL must be the prefix of a reverse proxy.
 - **selected sites are not in the site list**: The sites were deleted, or the query has a text that is not a site ID.
-- **The older site health API is used instead**: The site health summaries API failed. The notice shows the reason. Issue counts and floors are missing until it works.
+- **no API of Catalyst Center has both**: See [Site Health Endpoint](#site-health-endpoint).
+- **the query needs N sites from the site health summaries API**: Select sites or one site type, or use only metrics of the older API.
+- **the filters of the query are too long for one request**: Select fewer sites, devices or addresses.
 - **has no metric X. The column is empty**: See [Site Health Endpoint](#site-health-endpoint).
 - **unknown site type**: Use area, building or floor.
 - **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.

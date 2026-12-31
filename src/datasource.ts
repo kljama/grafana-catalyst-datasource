@@ -90,12 +90,13 @@ export class DataSource extends DataSourceWithBackend<CatalystQuery, CatalystJso
     const replaceText = (val: string | undefined) =>
       val === undefined ? undefined : interpolateList(splitText(val), scopedVars).join(',');
 
-    const siteId = replaceList(q.siteId);
     return {
       ...q,
-      siteId,
-      // With IDs, the names are only labels of the picker.
-      siteName: siteId?.length ? undefined : replaceList(q.siteName),
+      siteId: replaceList(q.siteId),
+      // With IDs, these are the labels of the picker. The older site health API also shows
+      // sites with these names, as in 1.5.0 (ADR-0018). The new picker saves full paths,
+      // which match no other site.
+      siteName: replaceList(q.siteName),
       priority: replaceList(q.priority),
       status: replaceList(q.status),
       siteType: replaceList(q.siteType),
