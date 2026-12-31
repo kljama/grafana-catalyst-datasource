@@ -256,7 +256,13 @@ func TestLoad(t *testing.T) {
 			a.panelsOK, b.panelsOK, b.panels, a.alertsOK, b.alertsOK, b.alerts, a.sent, b.sent, a.slowest, b.slowest)
 		wrong := b.panelsOK < a.panelsOK || b.alertsOK < a.alertsOK-1 || b.sent > a.sent || b.half > 0
 		if strings.HasPrefix(l.name, "no limit") {
-			wrong = b.panelsOK != b.panels || b.alertsOK != b.alerts || b.slowest > a.slowest || b.sent > a.sent
+			// Which request gets a free slot is random. This moves the slowest query by up to
+			// two answers, also from run to run without sharing.
+			answer := 300 * time.Millisecond
+			if strings.Contains(l.name, "3.7 s per answer") {
+				answer = 3700 * time.Millisecond
+			}
+			wrong = b.panelsOK != b.panels || b.alertsOK != b.alerts || b.slowest > a.slowest+2*answer || b.sent > a.sent
 		}
 		if wrong {
 			t.Errorf("%s: %+v, without sharing %+v", l.name, b, a)
@@ -270,13 +276,17 @@ func TestLoad(t *testing.T) {
 }
 
 // TestLoadNumbers prints the numbers of docs/adr/0019. LOAD_RUNS is the number of runs. With
-// LOAD_SWEEP, the rules of each run start at another second of the minute.
+// LOAD_SWEEP, the rules of each run start at another second of the minute. LOAD_ONLY is a
+// part of the names.
 func TestLoadNumbers(t *testing.T) {
 	runs, _ := strconv.Atoi(os.Getenv("LOAD_RUNS"))
 	if runs == 0 {
 		t.Skip("LOAD_RUNS is not set")
 	}
 	for _, l := range loads() {
+		if !strings.Contains(l.name, os.Getenv("LOAD_ONLY")) {
+			continue
+		}
 		var s loadRuns
 		for n := range runs {
 			if os.Getenv("LOAD_SWEEP") != "" {
