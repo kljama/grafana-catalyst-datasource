@@ -297,7 +297,7 @@ export const ConfigEditor: React.FC<Props> = ({ options, onOptionsChange }) => {
       {/* Shared results (ADR-0019) */}
       <Field
         label="Share results for"
-        description="Panels and viewers with the same query share a result for this time. 0: every panel asks Catalyst Center. Alert rules always ask."
+        description="Panels and viewers with the same query share a result for this time. 0: every panel asks Catalyst Center. Alert rules do not use it."
         invalid={validationError?.includes('Share results for')}
       >
         <Input

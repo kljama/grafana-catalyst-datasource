@@ -99,8 +99,8 @@ Grafana caches data source settings for up to 5 seconds. If you edit a data sour
 
 Catalyst Center refuses requests with 429 when there are too many. A query then waits once if Catalyst Center asks for at most 10 seconds, otherwise it is an error.
 
-- **Panels share results.** Panels and viewers with the same query get the same result for up to 30 seconds ("Share results for"). A notice on the panel names the age of the data. Failed and incomplete results are not shared.
-- **Alert rules read for themselves.** They never get the shared result of a panel.
+- **Panels share results.** A panel gets the result of another panel or viewer with the same query if it was read at most 30 seconds before ("Share results for"). If Catalyst Center answers slowly, the data can be older when it arrives. A notice on the panel names the age. Failed and incomplete results are not kept.
+- **Alert rules do not use these results.** Only site health summaries that a panel is reading at the same moment are read once for both.
 - **At the limit, panels and alert rules can fail.** The plugin does not know the limit, and alert rules have no priority. If a rule must not fail, keep the requests of all dashboards and rules together below the limit, and choose in the rule what happens on an error.
 
 To need fewer requests: select sites or one site type, use a lower limit for issues, refresh less often, and avoid metrics of the site health summaries API on large systems (1 request per 20 sites).

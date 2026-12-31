@@ -12,4 +12,4 @@ Status: accepted (2026-12-31), completes 0010
 - CI builds the backend, and a release stops if the binary or the manifest is missing.
 - The Playwright template tests and their packages are gone: they tested fields of the plugin template that this plugin never had.
 
-**Consequences.** `go.mod` has six more indirect modules. They are used by the build only: `go version -m` does not list them for the binary, and `govulncheck` finds nothing. With source and zip, the validator now reports "unsigned" only. For this, the constant `tokenPath` was renamed, because it was taken for a secret.
+**Consequences.** `go.mod` has eight more indirect modules. They are used by the build only: `go version -m` does not list them for the binary, and `govulncheck` finds nothing. With source and zip, the validator now reports "unsigned" only. For this, the constant `tokenPath` was renamed, because it was taken for a secret.

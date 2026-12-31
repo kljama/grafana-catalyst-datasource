@@ -14,12 +14,14 @@ This release lets panels share results, so that dashboards need fewer requests t
 ### Before you update
 Saved panels, variables and alert rules keep their rows, columns and values. What changes:
 
-- **Panels can show data that is up to 30 seconds old,** because panels and viewers with the same query share a result. A notice on the panel names the age. Set "Share results for" to 0 to turn this off. Alert rules always read for themselves.
+- **Panels can show data that another panel or viewer read up to 30 seconds before,** because equal queries share a result. If Catalyst Center answers slowly, the data can be older when it arrives. A notice on the panel names the age. Set "Share results for" to 0 to turn this off.
+- **Alert rules do not use these results.** One thing stays as in 1.6.0: if a rule and a panel ask for the same site health summaries at the same moment, for example `issueCount`, they are read once for both.
 - **A site health query without a site type is an error if Catalyst Center refuses one of its two lists with 429.** Before, it showed the other half of the sites with a notice, and an alert rule worked with half of the data. Such a rule now goes to its error state.
 
 ### Known limits
 - **At the request limit of Catalyst Center, panels and alert rules can fail,** as before. Alert rules have no priority. In a simulation with 50 requests per minute, 500 sites and one dashboard, only about 2 of 15 evaluations of three alert rules worked, both in 1.6.0 and now. Keep the requests of dashboards and rules together below the limit: select sites or one site type, or refresh less often.
 - **If the requests of dashboards and rules are just at the limit, chance decides which query fails.** In one simulated case, alert rules had slightly fewer successes than in 1.6.0 (11.6 instead of 12.2 of 15), and panels slightly more.
+- **If a request of one viewer hangs or fails, another viewer with the same panel can get the data up to 5 seconds later** than in 1.6.0. Then the plugin reads it again for this viewer.
 
 ### Added
 - **Setting "Share results for"** (`cacheSeconds`), 0 to 300 seconds, default 30.
