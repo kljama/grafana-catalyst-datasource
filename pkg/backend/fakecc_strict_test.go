@@ -3,7 +3,7 @@ package backend
 // Parameter checks of the fake Catalyst Center. They follow what a real system
 // (2.3.7.10) answered; where the 3.1.6 specification states limits and values, it
 // agrees. Not imitated: the aggregate rows of site-health, the odd paging of
-// v2/site, and the sort fields of siteHealthSummaries.
+// v2/site. siteHealthSummaries takes any siteType, as the real API does.
 
 import (
 	"fmt"
@@ -104,7 +104,33 @@ var fakeParams = map[fakeEndpoint][]string{
 	},
 	epSites:        {"name", "nameHierarchy", "type", "offset", "limit"},
 	epSiteHealthV1: {"timestamp", "siteType", "offset", "limit"},
+	// siteHealthSummaries 1.0.3
+	epSiteHealthSummaries: {"startTime", "endTime", "limit", "offset", "sortBy", "order", "siteHierarchy", "siteHierarchyId", "siteType", "id", "view", "attribute"},
 }
+
+// fakeSummaryAttributes are the attributes of siteHealthSummaries as a real system lists
+// them in an error (lab sample sitehealthsummaries-400-attribute.json).
+var fakeSummaryAttributes = strings.Fields(`id siteHierarchy siteHierarchyId siteType latitude longitude
+	networkDeviceGoodHealthPercentage clientGoodHealthPercentage wiredClientGoodHealthPercentage wirelessClientGoodHealthPercentage
+	clientCount clientGoodHealthCount wiredClientCount wirelessClientCount wiredClientGoodHealthCount wirelessClientGoodHealthCount
+	networkDeviceCount networkDeviceGoodHealthCount accessDeviceCount accessDeviceGoodHealthCount coreDeviceCount coreDeviceGoodHealthCount
+	distributionDeviceCount distributionDeviceGoodHealthCount routerDeviceCount routerDeviceGoodHealthCount wirelessDeviceCount
+	wirelessDeviceGoodHealthCount apDeviceCount apDeviceGoodHealthCount wlcDeviceCount wlcDeviceGoodHealthCount switchDeviceCount
+	switchDeviceGoodHealthCount accessDeviceGoodHealthPercentage coreDeviceGoodHealthPercentage distributionDeviceGoodHealthPercentage
+	routerDeviceGoodHealthPercentage apDeviceGoodHealthPercentage wlcDeviceGoodHealthPercentage switchDeviceGoodHealthPercentage
+	wirelessDeviceGoodHealthPercentage clientDataUsage p1IssueCount p2IssueCount p3IssueCount p4IssueCount issueCount`)
+
+// fakeSiteHealthFields are the fields of a real site-health row (lab sample
+// sitehealth-v1-200-area.json).
+var fakeSiteHealthFields = strings.Fields(`siteName siteId parentSiteId parentSiteName siteType latitude longitude
+	healthyNetworkDevicePercentage healthyClientsPercentage clientHealthWired clientHealthWireless numberOfClients numberOfNetworkDevice
+	networkHealthAverage networkHealthAccess networkHealthCore networkHealthDistribution networkHealthRouter networkHealthAP networkHealthWLC
+	networkHealthSwitch networkHealthWireless networkHealthOthers numberOfWiredClients numberOfWirelessClients
+	totalNumberOfConnectedWiredClients totalNumberOfActiveWirelessClients wiredGoodClients wirelessGoodClients overallGoodDevices
+	accessGoodCount accessTotalCount coreGoodCount coreTotalCount distributionGoodCount distributionTotalCount routerGoodCount routerTotalCount
+	wirelessDeviceGoodCount wirelessDeviceTotalCount apDeviceGoodCount apDeviceTotalCount wlcDeviceGoodCount wlcDeviceTotalCount
+	switchDeviceGoodCount switchDeviceTotalCount applicationHealth applicationGoodCount applicationTotalCount applicationBytesTotalCount
+	dnacInfo usage applicationHealthStats`)
 
 // checkFakeParamNames fails the test for an unknown parameter. The real API ignores
 // it without an error, so a misspelt filter would go unnoticed.
@@ -133,6 +159,25 @@ func fakeAttribute(issue map[string]any, key string) string {
 		}
 	}
 	return ""
+}
+
+// checkFakeSummaryParams answers invalid siteHealthSummaries parameters like the real API.
+func checkFakeSummaryParams(w http.ResponseWriter, q url.Values) bool {
+	if s := q.Get("sortBy"); s != "" && !slices.Contains([]string{"siteHierarchy", "siteHierarchyId", "latitude", "id", "siteType", "longitude"}, s) {
+		writeFakeDataError(w, 13005, "sorting only supported on site specific fields")
+		return false
+	}
+	if o := q.Get("order"); o != "" && o != "asc" && o != "desc" {
+		writeFakeDataError(w, 14002, "Provided sort: '"+o+"' is not valid.")
+		return false
+	}
+	start, _ := strconv.ParseInt(q.Get("startTime"), 10, 64)
+	end, _ := strconv.ParseInt(q.Get("endTime"), 10, 64)
+	if start > 0 && end > 0 && end-start > 180*24*3600*1000 {
+		writeFakeDataError(w, fakeErrRange, "Time range exceeds 180 days.")
+		return false
+	}
+	return true
 }
 
 // checkFakeIssueParams answers invalid issue parameters like the real API. All

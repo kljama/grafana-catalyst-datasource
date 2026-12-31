@@ -37,8 +37,8 @@ func buildSiteHealthParamsFromQuery(q QueryModel, timestamp int64, limit int, of
 		p.Set("timestamp", fmt.Sprintf("%d", timestamp))
 	}
 
-	if q.SiteType != "" {
-		p.Set("siteType", q.SiteType)
+	if len(q.SiteType) > 0 {
+		p.Set("siteType", q.SiteType[0]) // the API takes one
 	}
 
 	// The site-health endpoint does not support filtering by siteId or siteName directly in the query params.
@@ -121,6 +121,13 @@ func pagingParams(limit, offset int) url.Values {
 	return url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
 }
 
+// newestFirst sorts issues by their last occurrence, so that a limit cuts the oldest. The
+// API sorts by name otherwise. Both values are case-sensitive.
+func newestFirst(p url.Values) {
+	p.Set("sortBy", "mostRecentOccurredTime")
+	p.Set("order", "desc")
+}
+
 // buildAssuranceParamsFromQuery converts a QueryModel from the frontend into a
 // url.Values map for querying the assurance issues endpoint.
 func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageSize, offset int) url.Values {
@@ -140,6 +147,12 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 			p.Add(name, value)
 		}
 	}
+	if slices.Contains(q.Priority, allSitesValue) {
+		q.Priority = nil
+	}
+	if slices.Contains(q.Status, allSitesValue) {
+		q.Status = nil
+	}
 	for _, prio := range q.Priority {
 		v, ok := normalizePriority(prio, "")
 		addUnique("priority", v, ok)
@@ -148,22 +161,17 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 		v, ok := normalizeIssueStatus(stat, "")
 		addUnique("status", v, ok)
 	}
-	if q.NetworkDeviceID != "" {
-		p.Set("networkDeviceId", q.NetworkDeviceID)
-	}
-	if q.NetworkDeviceIP != "" {
-		p.Set("networkDeviceIpAddress", q.NetworkDeviceIP)
-	}
-	if q.MACAddress != "" {
-		p.Set("macAddress", q.MACAddress)
+	for name, list := range map[string]CommaList{
+		"networkDeviceId": q.NetworkDeviceID, "networkDeviceIpAddress": q.NetworkDeviceIP, "macAddress": q.MACAddress,
+		"name": q.IssueName, // the internal name, for example ap_down
+	} {
+		for _, v := range list.Values() {
+			p.Add(name, v)
+		}
 	}
 	// Repeated keys mean "or". siteId would match the issue's own site only.
 	for _, id := range q.siteHierarchyIDs {
 		p.Add("siteHierarchyId", id)
-	}
-	if q.IssueName != "" {
-		// The 'IssueName' from the UI corresponds to the 'name' of the issue in the API
-		p.Set("name", q.IssueName)
 	}
 	// Unset filters are omitted; an explicit "false" (saved by v1.0.x) is sent.
 	if v, ok := q.AIDriven.Param(); ok {
@@ -173,10 +181,7 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 		p.Set("isGlobal", v)
 	}
 
-	// Newest first, so that the limit cuts the oldest issues. The API sorts by
-	// name otherwise. Both values are case-sensitive.
-	p.Set("sortBy", "mostRecentOccurredTime")
-	p.Set("order", "desc")
+	newestFirst(p)
 
 	// The API accepts a limit of 1..25 (issuesPageSize); anything larger is
 	// rejected or capped by Catalyst Center.

@@ -36,7 +36,9 @@ const (
 	apiToken      = "token API"
 	apiIssues     = "assurance issues API"
 	apiSites      = "site list API"
-	apiSiteHealth = "site health API"
+	apiSiteHealth = "site health API" // the older one
+
+	apiHealthSummaries = "site health summaries API"
 )
 
 // apiError is a failed Catalyst Center request. Error() is shown to users, so it
@@ -49,6 +51,7 @@ type apiError struct {
 	msg    string // explanation by this plugin
 	cause  error
 	unsent bool // the server did not get this request
+	notAPI bool // the answer is something else than API data
 }
 
 // wasSent reports whether err comes from a request that reached the network.

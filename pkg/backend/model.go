@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,6 +51,29 @@ func (l *StringList) UnmarshalJSON(b []byte) error {
 	}
 	*l = out
 	return nil
+}
+
+// CommaList is a filter with several values, separated by commas: the text of an input
+// field. A list, as multi-value variables give it, is accepted too.
+type CommaList string
+
+func (l *CommaList) UnmarshalJSON(b []byte) error {
+	var list StringList
+	if err := list.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	*l = CommaList(strings.Join(list, ","))
+	return nil
+}
+
+// Values returns the different values. "*", the usual "All" value of a variable, removes
+// the filter.
+func (l CommaList) Values() []string {
+	values := uniqueStrings(strings.Split(string(l), ","))
+	if slices.Contains(values, allSitesValue) {
+		return nil
+	}
+	return values
 }
 
 // TriBool is an optional boolean filter (aiDriven, isGlobal). It keeps both
@@ -103,17 +127,17 @@ type QueryModel struct {
 	// Filters for assurance issues
 	Priority        StringList `json:"priority,omitempty"`
 	Status          StringList `json:"status,omitempty"`
-	NetworkDeviceID string     `json:"networkDeviceId,omitempty"`
-	NetworkDeviceIP string     `json:"networkDeviceIpAddress,omitempty"`
-	MACAddress      string     `json:"macAddress,omitempty"`
+	NetworkDeviceID CommaList  `json:"networkDeviceId,omitempty"`
+	NetworkDeviceIP CommaList  `json:"networkDeviceIpAddress,omitempty"`
+	MACAddress      CommaList  `json:"macAddress,omitempty"`
 	SiteID          StringList `json:"siteId,omitempty"`
 	SiteName        StringList `json:"siteName,omitempty"`
-	IssueName       string     `json:"issueName,omitempty"`
+	IssueName       CommaList  `json:"issueName,omitempty"`
 	AIDriven        TriBool    `json:"aiDriven,omitempty"`
 	IsGlobal        TriBool    `json:"isGlobal,omitempty"`
 
 	// Filters for site-health
-	SiteType       string     `json:"siteType,omitempty"`
+	SiteType       StringList `json:"siteType,omitempty"` // area, building, floor
 	ParentSiteName string     `json:"parentSiteName,omitempty"`
 	ParentSiteID   string     `json:"parentSiteId,omitempty"`
 	Metrics        StringList `json:"metrics,omitempty"`
@@ -153,17 +177,33 @@ func (q *QueryModel) normalize() {
 		switch {
 		case uuidPattern.MatchString(d):
 			if q.NetworkDeviceID == "" {
-				q.NetworkDeviceID = d
+				q.NetworkDeviceID = CommaList(d)
 			}
 		case net.ParseIP(d) != nil:
 			if q.NetworkDeviceIP == "" {
-				q.NetworkDeviceIP = d
+				q.NetworkDeviceIP = CommaList(d)
 			}
 		default:
 			q.notices = append(q.notices, fmt.Sprintf("Ignored the legacy deviceId filter %q: it is neither a device UUID nor an IP address. Set the Device ID field to a device UUID.", d))
 		}
 	}
 	q.DeviceID = ""
+	q.noticeIgnored("priority", q.Priority, func(v string) bool { _, ok := normalizePriority(v, ""); return ok })
+	q.noticeIgnored("status", q.Status, func(v string) bool { _, ok := normalizeIssueStatus(v, ""); return ok })
+}
+
+// noticeIgnored warns about filter values that the API does not know, for example of a
+// variable that does not exist. They are left out, so the panel shows more issues.
+func (q *QueryModel) noticeIgnored(name string, values []string, known func(string) bool) {
+	if q.QueryType == "siteHealth" || slices.Contains(values, allSitesValue) {
+		return
+	}
+	for _, v := range values {
+		if !known(v) {
+			q.notices = append(q.notices, fmt.Sprintf("Ignored the unknown %s '%s'.", name, v))
+			return // one is enough
+		}
+	}
 }
 
 // Site represents a single site returned by GET /dna/intent/api/v1/sites.

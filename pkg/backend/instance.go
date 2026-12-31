@@ -19,6 +19,8 @@ type dsInstance struct {
 	client    *Client
 	sites     *SiteTranslator
 	transport *http.Transport
+
+	summaries failureMemory // of the site health summaries API
 }
 
 // newInstance is called by the SDK's instance manager for a new or changed

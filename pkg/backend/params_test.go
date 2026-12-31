@@ -116,7 +116,7 @@ func TestBuildSiteHealthParamsFromQuery(t *testing.T) {
 	// Case 1: Recent timestamp (e.g. now) should be omitted to fetch latest snapshot
 	recentTs := time.Now().UnixMilli()
 	q1 := QueryModel{
-		SiteType: "BUILDING",
+		SiteType: StringList{"BUILDING"},
 	}
 	p1 := buildSiteHealthParamsFromQuery(q1, recentTs, 50, 1)
 	if _, exists := p1["timestamp"]; exists {

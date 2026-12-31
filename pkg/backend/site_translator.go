@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -201,32 +202,100 @@ func (st *SiteTranslator) GetSiteID(ctx context.Context, name string) (string, e
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	var byPath, byName []string
-	for i := range st.allSites {
-		s := &st.allSites[i]
-		switch {
-		case s.ID == "" || name == "":
-		// Global can have no nameHierarchy: its name is its path.
-		case strings.EqualFold(s.NameHierarchy, name),
-			s.NameHierarchy == "" && strings.EqualFold(s.Type, "global") && strings.EqualFold(s.Name, name):
-			byPath = append(byPath, s.ID)
-		case strings.EqualFold(s.Name, name):
-			byName = append(byName, s.ID)
-		}
-	}
+	byPath, byName := st.search(name)
 	switch {
 	case len(byPath) == 1:
-		return byPath[0], nil
+		return byPath[0].ID, nil
 	case len(byPath) > 1:
 		return "", &ambiguousSiteError{name: name, sites: len(byPath), isPath: true}
 	case len(byName) == 1 && !st.incomplete:
-		return byName[0], nil
+		return byName[0].ID, nil
 	case len(byName) > 0:
 		return "", &ambiguousSiteError{name: name, sites: len(byName)}
 	case st.incomplete:
 		return "", fmt.Errorf("site '%s' not found; the site list is not complete", name)
 	}
 	return "", fmt.Errorf("site '%s' not found", name)
+}
+
+// search returns the sites with this full path and those with this plain name. The caller
+// holds the lock.
+func (st *SiteTranslator) search(name string) (byPath, byName []Site) {
+	for i := range st.allSites {
+		s := &st.allSites[i]
+		switch {
+		case s.ID == "" || name == "":
+		// Global can have no nameHierarchy: its name is its path.
+		case strings.EqualFold(s.NameHierarchy, name),
+			s.NameHierarchy == "" && isGlobal(*s) && strings.EqualFold(s.Name, name):
+			byPath = append(byPath, *s)
+		case strings.EqualFold(s.Name, name):
+			byName = append(byName, *s)
+		}
+	}
+	return byPath, byName
+}
+
+func isGlobal(s Site) bool { return strings.EqualFold(s.Type, "global") }
+
+// maxSiteDepth ends the way up from a site if the parents form a circle.
+const maxSiteDepth = 50
+
+// below reports whether a site above s is in ids (in lower case). The caller holds the
+// lock.
+func (st *SiteTranslator) below(s Site, ids map[string]bool) bool {
+	for range maxSiteDepth {
+		if s.ParentID == "" {
+			return false
+		}
+		parent := strings.ToLower(s.ParentID)
+		if ids[parent] {
+			return true
+		}
+		s = st.idToSite[parent]
+	}
+	return false
+}
+
+func idSet(ids []string) map[string]bool {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[strings.ToLower(id)] = true
+	}
+	return set
+}
+
+// WithoutSitesBelow removes the sites that are below another one of ids: a filter for
+// that one includes them (ADR-0011). Global includes all.
+func (st *SiteTranslator) WithoutSitesBelow(ids []string) []string {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	set := idSet(ids)
+	var out []string
+	for _, id := range ids {
+		site, known := st.idToSite[strings.ToLower(id)]
+		if known && isGlobal(site) {
+			return []string{id}
+		}
+		if !known || !st.below(site, set) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// WithSitesBelow returns ids (in lower case) and all known sites below them.
+func (st *SiteTranslator) WithSitesBelow(ids []string) map[string]bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	selected := idSet(ids)
+	all := maps.Clone(selected)
+	for id, site := range st.idToSite {
+		if st.below(site, selected) {
+			all[id] = true
+		}
+	}
+	return all
 }
 
 // GetAllSites returns a copy of all sites from the cache.

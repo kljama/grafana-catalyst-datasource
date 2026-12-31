@@ -115,12 +115,31 @@ func TestSec_N5_MemoryOfAllSiteTypes(t *testing.T) {
 	url = pagedServer(t, 200, "siteId", `,"ffffffff":"v"`)
 	run("200 short columns, one site type", url, `{"queryType":"siteHealth","siteType":"AREA","metrics":`+string(metrics)+`}`)
 
+	// The site health summaries have smaller pages, but more of them.
+	const floors = `{"queryType":"siteHealth","siteType":"floor"`
+	run("summaries, all columns, 500 pages", pagedServer(t, 500, "id", summaryFields("1.2345678901234567")), floors+`}`)
+	run("summaries, long texts", pagedServer(t, 60, "id", manyFields(190, str(200))), floors+`}`)
+	run("summaries, short texts", pagedServer(t, 450, "id", manyFields(60, str(1))), floors+`}`)
+	run("summaries, one text in 200 columns", pagedServer(t, 500, "id", `,"ffffffff":"`+strings.Repeat("v", 1000)+`"`), floors+`,"metrics":`+string(metrics)+`}`)
+	run("summaries, long paths", pagedServer(t, 100, "id", `,"siteHierarchy":"`+strings.Repeat("v/", 4000)+`x"`), floors+`}`)
+
 	// Issues: at most 1000 rows.
 	url = pagedServer(t, 40, "issueId", `,"name":`+str(40000)+`,"description":`+str(20000))
 	run("issues with long texts", url, `{"limit":1000}`)
 	url = pagedServer(t, 40, "issueId", manyFields(1500, "0"))
 	run("issues with many fields", url, `{"limit":1000}`)
 	t.Logf("highest peak heap: %d MiB", worst>>20)
+}
+
+// summaryFields has all fields of a site health summary with the same value.
+func summaryFields(value string) string {
+	var b strings.Builder
+	for _, name := range fakeSummaryAttributes {
+		if !strings.HasPrefix(name, "site") && name != "id" {
+			fmt.Fprintf(&b, `,"%s":%s`, name, value)
+		}
+	}
+	return b.String()
 }
 
 // The site list stays in memory and goes to the browser as a whole.
@@ -157,6 +176,13 @@ func TestLimits_LargestSupportedSystemFits(t *testing.T) {
 	t.Logf("site health: %d rows, %d KiB of JSON, peak heap %d MiB", frameRows(dr), size>>10, peak>>20)
 	if dr.Error != nil || frameRows(dr) != 10000 || frameHasNotice(dr, "missing") || frameHasNotice(dr, "not complete") {
 		t.Errorf("site health: %d rows, error %v", frameRows(dr), dr.Error)
+	}
+
+	summary := `,"siteType":"building","siteHierarchy":"` + name + `","siteHierarchyId":"/` + strings.Repeat(id+"/", 11) + `"` + summaryFields("100")
+	dr, size, peak = queryAndEncode(t, pagedServer(t, 500, "id", summary), `{"queryType":"siteHealth","siteType":["building","floor"]}`)
+	t.Logf("site health summaries: %d rows, %d KiB of JSON, peak heap %d MiB", frameRows(dr), size>>10, peak>>20)
+	if dr.Error != nil || frameRows(dr) != 10000 || peak > maxTestHeap {
+		t.Errorf("site health summaries: %d rows, peak heap %d MiB, error %v", frameRows(dr), peak>>20, dr.Error)
 	}
 
 	site := `,"name":"Building","parentId":"` + id + `","nameHierarchy":"` + name + `","type":"building","siteHierarchyId":"` + strings.Repeat(id+"/", 11) + `"`

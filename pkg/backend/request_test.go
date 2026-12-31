@@ -23,6 +23,9 @@ var callPaths = map[string]func(ds *Datasource, pc backend.PluginContext) error{
 	"site health query": func(ds *Datasource, pc backend.PluginContext) error {
 		return queryErr(ds, pc, `{"queryType":"siteHealth"}`)
 	},
+	"site health summaries query": func(ds *Datasource, pc backend.PluginContext) error {
+		return queryErr(ds, pc, `{"queryType":"siteHealth","siteType":"floor"}`)
+	},
 	"sites resource":  func(ds *Datasource, pc backend.PluginContext) error { return resourceErr(ds, pc, "sites") },
 	"issues resource": func(ds *Datasource, pc backend.PluginContext) error { return resourceErr(ds, pc, "issues") },
 }
@@ -173,7 +176,7 @@ func TestRetryAfter(t *testing.T) {
 func TestHTMLAnswerIsAnError(t *testing.T) {
 	for name, call := range callPaths {
 		f := newFakeCC(t)
-		for _, ep := range []fakeEndpoint{epIssues, epSites, epSiteHealthV1} {
+		for _, ep := range []fakeEndpoint{epIssues, epSites, epSiteHealthV1, epSiteHealthSummaries} {
 			f.SetHTML(ep, true)
 		}
 		if err := call(NewDatasource(), f.pluginContext("u")); err == nil || !strings.Contains(err.Error(), "something else than API data") {
@@ -419,6 +422,11 @@ func TestPagingIsBounded(t *testing.T) {
 	dr := secQuery(context.Background(), NewDatasource(), pc, `{"queryType":"siteHealth","siteType":"AREA"}`)
 	if n.Load() != maxListPages || frameRows(dr) != maxListPages*siteHealthPageSize || !frameHasNotice(dr, "not complete") {
 		t.Errorf("site health: %d requests, %d rows, error %v", n.Load(), frameRows(dr), dr.Error)
+	}
+	n.Store(0)
+	dr = secQuery(context.Background(), NewDatasource(), pc, `{"queryType":"siteHealth","metrics":["issueCount"]}`)
+	if n.Load() != maxSummaryPages || frameRows(dr) != maxSummaryPages*healthSummariesPageSize || !frameHasNotice(dr, "not complete") {
+		t.Errorf("site health summaries: %d requests, %d rows, error %v", n.Load(), frameRows(dr), dr.Error)
 	}
 	n.Store(0)
 	dr = secQuery(context.Background(), NewDatasource(), pc, `{"limit":60}`)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -34,8 +35,11 @@ func NewClient(httpClient *http.Client, settings *InstanceSettings) *Client {
 // real systems reject larger values.
 const issuesPageSize = 25
 
-// siteHealthPageSize is the largest `limit` of the site-health API.
-const siteHealthPageSize = 50
+// Largest `limit` of the two site health APIs.
+const (
+	siteHealthPageSize      = 50
+	healthSummariesPageSize = 20
+)
 
 // pageQuery describes a paged list request.
 type pageQuery[T any] struct {
@@ -145,7 +149,7 @@ type itemDecoder[T any] func(raw []byte) (item T, memory int, err error)
 // The elements are decoded one by one and the rest is not read. Decoding the whole
 // answer would need up to 150 times its size (ADR-0007).
 func decodeList[T any](api string, r *response, limit int, decode itemDecoder[T]) (page[T], error) {
-	notAPI := &apiError{api: api, msg: "answered with something else than API data, for example a web page; check the base URL and any proxy in between"}
+	notAPI := &apiError{api: api, notAPI: true, msg: "answered with something else than API data, for example a web page; check the base URL and any proxy in between"}
 	d := listDecoder[T]{dec: json.NewDecoder(bytes.NewReader(r.body)), limit: limit, decode: decode, hash: sha256.New()}
 	err := d.document()
 	switch {
@@ -381,7 +385,31 @@ func explainIssuesError(err error, fromMs, toMs int64) error {
 	return err
 }
 
-// FetchAllSiteHealth retrieves all site health data from the API, handling pagination.
+// FetchHealthSummaries returns the site health rows that match filter, ordered by the
+// path of the site.
+func (c *Client) FetchHealthSummaries(ctx context.Context, filter url.Values) (rows []map[string]any, incomplete bool, err error) {
+	endpoint, err := HealthSummariesURL(c.settings.BaseURL)
+	if err != nil {
+		return nil, false, err
+	}
+	return fetchPages(ctx, c, pageQuery[map[string]any]{
+		api:       apiHealthSummaries,
+		endpoint:  endpoint,
+		pageSizes: []int{healthSummariesPageSize},
+		maxPages:  maxSummaryPages,
+		params: func(limit, offset int) url.Values {
+			p := pagingParams(limit, offset)
+			maps.Copy(p, filter)
+			return p
+		},
+		decode:    summaryDecoder(),
+		key:       func(it map[string]any) string { return getMapStr(it, "siteId") },
+		maxMemory: maxRowBytes,
+		used:      new(int),
+	})
+}
+
+// FetchAllSiteHealth retrieves all rows of the older site health API, handling pagination.
 // used is the memory of the rows that the query holds already (see pageQuery).
 func (c *Client) FetchAllSiteHealth(ctx context.Context, qm QueryModel, used *int) (sites []map[string]any, incomplete bool, err error) {
 	endpoint, err := SiteHealthURL(c.settings.BaseURL)

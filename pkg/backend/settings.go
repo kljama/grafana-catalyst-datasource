@@ -271,6 +271,8 @@ const (
 	issuesPath     = "/dna/data/api/v1/assuranceIssues"
 	sitesPath      = "/dna/intent/api/v1/sites"
 	siteHealthPath = "/dna/intent/api/v1/site-health"
+
+	healthSummariesPath = "/dna/data/api/v1/siteHealthSummaries"
 )
 
 // endpointURL returns <base host><reverse proxy prefix><path> without query,
@@ -296,6 +298,10 @@ func IssuesURL(base string) (string, error) { return endpointURL(base, issuesPat
 // Catalyst Center 2.3.7.6 and answers 502 on 3.1.6 systems.
 func SiteURL(base string) (string, error) { return endpointURL(base, sitesPath) }
 
-// SiteHealthURL constructs the full URL for the site health endpoint,
+// HealthSummariesURL constructs the full URL for the site health summaries,
+// preserving any reverse proxy prefix.
+func HealthSummariesURL(base string) (string, error) { return endpointURL(base, healthSummariesPath) }
+
+// SiteHealthURL constructs the full URL for the older site health endpoint,
 // preserving any reverse proxy prefix.
 func SiteHealthURL(base string) (string, error) { return endpointURL(base, siteHealthPath) }

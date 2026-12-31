@@ -34,7 +34,6 @@ var metricAliases = map[string][]string{
 		"wiredClientCount",
 		"connectedWiredClients",
 		"wiredClients",
-		"wiredGoodClients",
 	},
 	"numberOfWiredClients": {
 		"totalNumberOfConnectedWiredClients",
@@ -42,7 +41,6 @@ var metricAliases = map[string][]string{
 		"wiredClientCount",
 		"connectedWiredClients",
 		"wiredClients",
-		"wiredGoodClients",
 	},
 	"totalNumberOfActiveWirelessClients": {
 		"numberOfWirelessClients",
@@ -50,7 +48,6 @@ var metricAliases = map[string][]string{
 		"wirelessClientCount",
 		"activeWirelessClients",
 		"wirelessClients",
-		"wirelessGoodClients",
 	},
 	"numberOfWirelessClients": {
 		"totalNumberOfActiveWirelessClients",
@@ -58,7 +55,6 @@ var metricAliases = map[string][]string{
 		"wirelessClientCount",
 		"activeWirelessClients",
 		"wirelessClients",
-		"wirelessGoodClients",
 	},
 	"numberOfNetworkDevice": {
 		"networkDeviceCount",
@@ -158,6 +154,16 @@ func SiteHealthResponseToDataFrame(
 	refID string,
 	selectedMetrics []string,
 ) (*data.Frame, error) {
+	return siteHealthFrame(allSiteHealthData, refID, selectedMetrics, func(metric string) string { return metric })
+}
+
+// siteHealthFrame builds the frame. keyOf returns the field of the rows for a column.
+func siteHealthFrame(
+	allSiteHealthData []map[string]any,
+	refID string,
+	selectedMetrics []string,
+	keyOf func(metric string) string,
+) (*data.Frame, error) {
 	// Handle empty data case
 	if len(allSiteHealthData) == 0 {
 		frame := data.NewFrame(refID)
@@ -233,8 +239,11 @@ func SiteHealthResponseToDataFrame(
 		return data.FieldTypeNullableFloat64
 	}
 
+	keys := []string{"siteName", "siteId"} // of the columns
 	for _, metric := range metricsToAdd {
-		fieldType := inferMetricType(metric)
+		key := keyOf(metric)
+		keys = append(keys, key)
+		fieldType := inferMetricType(key)
 		switch fieldType {
 		case data.FieldTypeNullableBool:
 			frame.Fields = append(frame.Fields, data.NewField(metric, nil, make([]*bool, 0, len(allSiteHealthData))))
@@ -247,8 +256,8 @@ func SiteHealthResponseToDataFrame(
 
 	// Populate the frame rows
 	for _, item := range allSiteHealthData {
-		for _, field := range frame.Fields {
-			value, exists := getMetricValue(item, field.Name)
+		for i, field := range frame.Fields {
+			value, exists := getMetricValue(item, keys[i])
 			if !exists || value == nil {
 				field.Append(nil)
 				continue
