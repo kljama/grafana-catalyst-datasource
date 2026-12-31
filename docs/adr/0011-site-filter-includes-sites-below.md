@@ -13,9 +13,10 @@ The action plan (D3) wanted the prefix `<siteHierarchyId of the site>*`. The 3.1
 | Site in the site list, or any UUID | `*<ID>*` |
 | Global, also together with other sites | none: all issues, also those without a site |
 | `*` (usual "All" value of a variable) | none |
-| Anything else, for example `$site` of a missing variable | the text without `*`, so that a short text does not match many sites |
+| Anything else, for example `$site` of a missing variable | the text without `*` around it, so that a short text does not match many sites |
+| A text that contains `*` itself, for example `**` | error: it would select more sites than the query shows |
 
-Selected sites that are not in a complete site list cause a notice on the panel. The site list only adds to the filter: a query waits at most 5 seconds for it and works without it.
+Selected sites that are not in a complete site list cause a notice on the panel. The site list only adds to the filter: a query waits at most 5 seconds for it and works without it. If an expired list is in the cache, the wait is much shorter (0007).
 
 **Consequences.** Panels with an area or a building show more issues than before. A query with a site filter needs the site list, which is one more request in 5 minutes. While the site list is unavailable, Global is filtered like any other site, so issues without a site are missing.
 

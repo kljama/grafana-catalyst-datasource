@@ -15,8 +15,7 @@ import (
 //
 // The site list only adds to the filter, so a missing or slow list is no error.
 func (i *dsInstance) issueSiteFilter(ctx context.Context, siteIDs []string) (patterns []string, notice string) {
-	// "*" is the usual "All" value of a dashboard variable.
-	if len(siteIDs) == 0 || slices.Contains(siteIDs, "*") {
+	if len(siteIDs) == 0 || slices.Contains(siteIDs, allSitesValue) {
 		return nil, ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, siteLookupTimeout)

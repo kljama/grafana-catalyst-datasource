@@ -82,8 +82,20 @@ func (q *QueryModel) validate() error {
 			return errors.New("a filter value of the query is too long")
 		}
 	}
+	// A site ID goes into a filter with wildcards (ADR-0011), so "**" would select all
+	// sites. "*" is the only wildcard of the API specification.
+	for _, id := range q.SiteID {
+		if id != allSitesValue && strings.Contains(id, "*") {
+			return errSiteWildcard
+		}
+	}
 	return nil
 }
+
+// allSitesValue is the usual "All" value of a dashboard variable.
+const allSitesValue = "*"
+
+var errSiteWildcard = errors.New("a site ID of the query contains the wildcard *; use complete site IDs, or a single * for all sites")
 
 // issueLimit returns the row limit of an issues query, and the notice to show if
 // that limit cuts the result although the user did not ask for it.
