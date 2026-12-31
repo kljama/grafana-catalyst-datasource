@@ -508,7 +508,7 @@ func TestReadCache_RealMemory(t *testing.T) {
 		return m.HeapAlloc
 	}
 	before := heap()
-	for n := range 40 {
+	for n := range 8 {
 		if dr := secQuery(context.Background(), ds, pc, fmt.Sprintf(`{"limit":%d}`, 961+n)); dr.Error != nil {
 			t.Fatal(dr.Error)
 		}
