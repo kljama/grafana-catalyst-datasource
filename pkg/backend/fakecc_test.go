@@ -748,6 +748,9 @@ func (f *fakeCC) handleSiteHealthSummaries(w http.ResponseWriter, q url.Values) 
 		writeFakeDataError(w, 14006, "Data is not ready for the requested endTime. Recommended endTime: "+strconv.FormatInt(fakeIssueTime, 10))
 		return
 	}
+	if !checkFakeSummaryParams(w, q) {
+		return
+	}
 	offset, limit, ok := f.paging(w, epSiteHealthSummaries, q)
 	if !ok {
 		return
@@ -779,7 +782,7 @@ func (f *fakeCC) handleSiteHealthSummaries(w http.ResponseWriter, q url.Values) 
 	writeFakeJSON(w, http.StatusOK, map[string]any{
 		"response": page,
 		"page":     map[string]any{"limit": limit, "offset": offset, "count": len(page)},
-		"version":  "1.0",
+		"version":  "2.0",
 	})
 }
 

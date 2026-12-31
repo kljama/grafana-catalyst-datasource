@@ -47,11 +47,17 @@ describe('hostile input', () => {
 
   it('variable queries send fixed parameters only; search text is not sent', async () => {
     const ds = newDs();
-    (ds.getResource as jest.Mock).mockResolvedValue({ response: [{ siteId: XSS }, { siteId: { a: 1 } }, null] });
-    const r = await ds.metricFindQuery({ type: 'sites', search: 'img' });
+    (ds.getResource as jest.Mock).mockResolvedValue({
+      response: [{ entityType: 'client', entityId: XSS }, { entityType: 'client', entityId: { a: 1 } }, null],
+    });
+    const r = await ds.metricFindQuery({ type: 'macs', search: 'img' });
     expect(r).toEqual([{ text: XSS, value: XSS }]);
     const url = (ds.getResource as jest.Mock).mock.calls[0][0] as string;
     expect([...new URLSearchParams(url.split('?')[1]).keys()].sort()).toEqual(['endTime', 'limit', 'offset', 'startTime']);
+
+    (ds.getResource as jest.Mock).mockClear().mockResolvedValue([{ id: 'x', name: XSS }]);
+    expect(await ds.metricFindQuery({ type: 'sites', search: 'img' })).toEqual([{ text: XSS, value: 'x' }]);
+    expect((ds.getResource as jest.Mock).mock.calls).toEqual([['sites']]);
   });
 
   it('editors render hostile saved queries and errors as text', async () => {

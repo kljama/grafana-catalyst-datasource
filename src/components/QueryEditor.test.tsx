@@ -6,9 +6,17 @@ import QueryEditor from './QueryEditor';
 import { DataSource } from '../datasource';
 import { CatalystQuery, DEFAULT_QUERY } from '../types';
 import { QueryEditorProps } from '@grafana/data';
+import { getTemplateSrv } from '@grafana/runtime';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { DEFAULT_HEALTH_METRICS, SITE_HEALTH_METRICS } from '../healthMetrics';
 
 // Mock the DataSource
 jest.mock('../datasource');
+jest.mock('@grafana/runtime', () => ({
+  ...jest.requireActual('@grafana/runtime'),
+  getTemplateSrv: jest.fn(),
+}));
 
 describe('QueryEditor', () => {
   let mockOnChange: jest.Mock;
@@ -65,7 +73,7 @@ describe('QueryEditor', () => {
       expect(screen.getByText('Status')).toBeInTheDocument();
       expect(screen.getByText('Limit')).toBeInTheDocument();
       expect(screen.getByText('AI-Driven')).toBeInTheDocument();
-      expect(screen.getByText('Global Issues Only')).toBeInTheDocument();
+      expect(screen.getByText('Global Issues')).toBeInTheDocument();
     });
 
     it('should render site health fields when queryType is siteHealth', () => {
@@ -183,33 +191,6 @@ describe('QueryEditor', () => {
       
       const lastCall = mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
       expect(lastCall.limit).toBe(200);
-    });
-
-    it('should update Site Type field for siteHealth query', async () => {
-      const props = {
-        ...defaultProps,
-        query: {
-          ...defaultProps.query,
-          queryType: 'siteHealth' as const,
-        },
-      };
-      
-      render(<QueryEditor {...props} />);
-      
-      const siteTypeInput = screen.getByPlaceholderText('e.g., BUILDING, AREA');
-      fireEvent.change(siteTypeInput, { target: { value: 'BUILDING' } });
-      
-      // Fast-forward time past the debounce delay
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      
-      await waitFor(() => {
-        expect(mockOnChange).toHaveBeenCalled();
-      });
-      
-      const lastCall = mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
-      expect(lastCall.siteType).toBe('BUILDING');
     });
 
     it('should update Parent Site field for siteHealth query', async () => {
@@ -340,125 +321,27 @@ describe('QueryEditor', () => {
     });
   });
 
-  describe('Toggle Interaction', () => {
-    it('should toggle AI-Driven switch and call onChange after debounce', async () => {
+  describe('AI-Driven and Global Issues', () => {
+    it.each([
+      ['Yes', true],
+      ['No', 'false'],
+    ])('%s is saved as %p', async (label, saved) => {
       render(<QueryEditor {...defaultProps} />);
-      
-      // Wait for initial sync
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      mockOnChange.mockClear();
-      
-      // Find the switch by its nearby label text
-      const aiDrivenLabel = screen.getByText('AI-Driven');
-      const fieldContainer = aiDrivenLabel.closest('.css-1rplq84');
-      const aiDrivenSwitch = fieldContainer?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      
-      expect(aiDrivenSwitch).toBeTruthy();
-      expect(aiDrivenSwitch.checked).toBe(false);
-      
-      fireEvent.click(aiDrivenSwitch);
-      
-      // Fast-forward past debounce delay
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      
-      await waitFor(() => {
-        expect(mockOnChange).toHaveBeenCalled();
-      });
-      
-      const lastCall = mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
-      expect(lastCall.aiDriven).toBe(true);
+      expect(screen.getAllByRole('radio', { name: 'Any' }).map((r) => (r as HTMLInputElement).checked)).toEqual([true, true]);
+      for (const radio of screen.getAllByRole('radio', { name: label })) {
+        fireEvent.click(radio);
+      }
+      await act(async () => void jest.advanceTimersByTime(400));
+      expect(mockOnChange).toHaveBeenLastCalledWith(expect.objectContaining({ aiDriven: saved, isGlobal: saved }));
     });
 
-    it('should toggle Global Issues Only switch and call onChange after debounce', async () => {
-      render(<QueryEditor {...defaultProps} />);
-      
-      // Wait for initial sync
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      mockOnChange.mockClear();
-      
-      // Find the switch by its nearby label text
-      const globalLabel = screen.getByText('Global Issues Only');
-      const fieldContainer = globalLabel.closest('.css-1rplq84');
-      const globalSwitch = fieldContainer?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      
-      expect(globalSwitch).toBeTruthy();
-      expect(globalSwitch.checked).toBe(false);
-      
-      fireEvent.click(globalSwitch);
-      
-      // Fast-forward past debounce delay
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      
-      await waitFor(() => {
-        expect(mockOnChange).toHaveBeenCalled();
-      });
-      
-      const lastCall = mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
-      expect(lastCall.isGlobal).toBe(true);
-    });
-
-    it('should toggle switches off when already checked', async () => {
-      const props = {
-        ...defaultProps,
-        query: {
-          ...defaultProps.query,
-          aiDriven: true,
-          isGlobal: true,
-        },
-      };
-      
-      render(<QueryEditor {...props} />);
-      
-      // Wait for initial sync
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      mockOnChange.mockClear();
-      
-      // Find switches by their labels
-      const aiDrivenLabel = screen.getByText('AI-Driven');
-      const aiFieldContainer = aiDrivenLabel.closest('.css-1rplq84');
-      const aiDrivenSwitch = aiFieldContainer?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      
-      const globalLabel = screen.getByText('Global Issues Only');
-      const globalFieldContainer = globalLabel.closest('.css-1rplq84');
-      const globalSwitch = globalFieldContainer?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      
-      expect(aiDrivenSwitch.checked).toBe(true);
-      expect(globalSwitch.checked).toBe(true);
-      
-      fireEvent.click(aiDrivenSwitch);
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      
-      await waitFor(() => {
-        expect(mockOnChange).toHaveBeenCalled();
-      });
-      
-      let lastCall = mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
-      expect(lastCall.aiDriven).toBe(false);
-      
-      mockOnChange.mockClear();
-      fireEvent.click(globalSwitch);
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      
-      await waitFor(() => {
-        expect(mockOnChange).toHaveBeenCalled();
-      });
-      
-      lastCall = mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
-      expect(lastCall.isGlobal).toBe(false);
+    it('Any removes the filter', async () => {
+      render(<QueryEditor {...defaultProps} query={{ ...defaultProps.query, aiDriven: 'false', isGlobal: true }} />);
+      for (const radio of screen.getAllByRole('radio', { name: 'Any' })) {
+        fireEvent.click(radio);
+      }
+      await act(async () => void jest.advanceTimersByTime(400));
+      expect(mockOnChange).toHaveBeenLastCalledWith(expect.objectContaining({ aiDriven: false, isGlobal: false }));
     });
   });
 
@@ -532,36 +415,6 @@ describe('QueryEditor', () => {
       
       expect(deviceInput.value).toBe('');
       expect(macInput.value).toBe('');
-    });
-
-    it('should initialize toggle states from query prop', async () => {
-      const props = {
-        ...defaultProps,
-        query: {
-          ...defaultProps.query,
-          aiDriven: true,
-          isGlobal: false,
-        },
-      };
-      
-      render(<QueryEditor {...props} />);
-      
-      // Wait for initial sync
-      await act(async () => {
-        jest.advanceTimersByTime(400);
-      });
-      
-      // Find switches by their labels
-      const aiDrivenLabel = screen.getByText('AI-Driven');
-      const aiFieldContainer = aiDrivenLabel.closest('.css-1rplq84');
-      const aiDrivenSwitch = aiFieldContainer?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      
-      const globalLabel = screen.getByText('Global Issues Only');
-      const globalFieldContainer = globalLabel.closest('.css-1rplq84');
-      const globalSwitch = globalFieldContainer?.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      
-      expect(aiDrivenSwitch.checked).toBe(true);
-      expect(globalSwitch.checked).toBe(false);
     });
   });
 
@@ -764,10 +617,134 @@ describe('QueryEditor', () => {
       expect(saved.limit).toBe(50);
     });
 
-    it('shows a saved Site Type after reopening', () => {
-      render(<Panel query={{ queryType: 'siteHealth', siteType: 'BUILDING' }} />);
-      expect(screen.getByDisplayValue('BUILDING')).toBeInTheDocument();
+    // Versions before 1.6.0 saved a text.
+    it.each([
+      ['BUILDING', ['Building']],
+      ['BUILDING, AREA', ['Building', 'Area']],
+      [['floor', '$type'], ['Floor', '$type']],
+    ])('shows the saved Site Type %j after reopening', (siteType, labels) => {
+      render(<Panel query={{ queryType: 'siteHealth', siteType: siteType as any }} />);
+      for (const label of labels) {
+        expect(screen.getByText(label)).toBeInTheDocument();
+      }
     });
+
+    it('shows saved metrics, also those that are no option', () => {
+      render(<Panel query={{ queryType: 'siteHealth', metrics: ['networkHealthAverage', 'somethingElse'] }} />);
+      expect(screen.getByText('Network Health Average')).toBeInTheDocument();
+      expect(screen.getByText('somethingElse')).toBeInTheDocument();
+    });
+  });
+
+  describe('Pickers', () => {
+    const sites = [
+      { id: 'u1', name: 'Global', type: 'global' },
+      { id: 'U4', name: 'HQ', nameHierarchy: 'Global/Wien/HQ', type: 'building' },
+      { id: 'u7', name: 'HQ', nameHierarchy: 'Global/Graz/HQ', type: 'building' },
+    ];
+    const last = () => mockOnChange.mock.calls[mockOnChange.mock.calls.length - 1][0];
+    beforeEach(() => {
+      jest.useRealTimers();
+      (global as any).IntersectionObserver ??= class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+      (getTemplateSrv as jest.Mock).mockReturnValue({
+        getVariables: () => [
+          { name: 'site', type: 'query' },
+          { name: 'ds', type: 'datasource' },
+        ],
+      });
+      mockDatasource.getResource.mockResolvedValue(sites);
+    });
+    const open = (label: string) => {
+      const input = screen.getByLabelText(label);
+      fireEvent.focus(input);
+      fireEvent.keyDown(input, { key: 'ArrowDown', keyCode: 40 });
+      return input;
+    };
+
+    it('shows sites with their full path and saves the ID', async () => {
+      render(<QueryEditor {...defaultProps} />);
+      await waitFor(() => expect(mockDatasource.getResource).toHaveBeenCalled());
+      const input = open('Site');
+      expect(await screen.findByText('Global/Wien/HQ')).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: 'graz' } });
+      fireEvent.click(await screen.findByText('Global/Graz/HQ'));
+      await waitFor(() => expect(mockOnChange).toHaveBeenCalled());
+      expect(last()).toMatchObject({ siteId: ['u7'], siteName: ['Global/Graz/HQ'] });
+      // Typing does not send requests.
+      expect(mockDatasource.getResource).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the path of a saved site, or the saved name without the list', async () => {
+      const query = { ...defaultProps.query, siteId: ['u4', 'gone'], siteName: ['HQ', 'Old'] };
+      const { unmount } = render(<QueryEditor {...defaultProps} query={query} />);
+      expect(screen.getByText('HQ')).toBeInTheDocument();
+      expect(await screen.findByText('Global/Wien/HQ')).toBeInTheDocument();
+      expect(screen.getByText('Old')).toBeInTheDocument();
+      expect(mockOnChange).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it.each(['Site', 'Priority', 'Status'])('offers dashboard variables in %s', async (label) => {
+      render(<QueryEditor {...defaultProps} />);
+      await waitFor(() => expect(mockDatasource.getResource).toHaveBeenCalled());
+      open(label);
+      expect(screen.queryByText('$ds')).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByText('$site'));
+      await waitFor(() => expect(mockOnChange).toHaveBeenCalled());
+      expect(last()[{ Site: 'siteId', Priority: 'priority', Status: 'status' }[label]!]).toEqual(['$site']);
+    });
+
+    it.each(['Site Type', 'Metrics'])('offers dashboard variables in %s', async (label) => {
+      render(<QueryEditor {...defaultProps} query={{ refId: 'A', queryType: 'siteHealth' }} />);
+      await waitFor(() => expect(mockDatasource.getResource).toHaveBeenCalled());
+      open(label);
+      fireEvent.click(await screen.findByText('$site'));
+      await waitFor(() => expect(mockOnChange).toHaveBeenCalled());
+      expect(last()[{ 'Site Type': 'siteType', Metrics: 'metrics' }[label]!]).toEqual(['$site']);
+    });
+
+    it('limits a long site list and says so', async () => {
+      mockDatasource.getResource.mockResolvedValue(Array.from({ length: 250 }, (_, i) => ({ id: `i${i}`, name: `S${i}` })));
+      render(<QueryEditor {...defaultProps} />);
+      await waitFor(() => expect(mockDatasource.getResource).toHaveBeenCalled());
+      open('Site');
+      expect(await screen.findByText('50 more sites. Type to search')).toBeInTheDocument();
+    });
+
+    it('starts a new site health query with metrics, but keeps a saved selection', async () => {
+      for (const [metrics, expected] of [
+        [[], DEFAULT_HEALTH_METRICS],
+        [['usage'], ['usage']],
+      ]) {
+        const { unmount } = render(<QueryEditor {...defaultProps} query={{ ...defaultProps.query, metrics }} />);
+        fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'ArrowDown', keyCode: 40 });
+        fireEvent.click(await screen.findByText('Site Health'));
+        expect(last()).toMatchObject({ queryType: 'siteHealth', metrics: expected });
+        unmount();
+      }
+    });
+  });
+
+  // A metric that the backend does not know would always be empty.
+  it('offers only metrics that the backend knows', () => {
+    const go = readFileSync(join(__dirname, '../../pkg/backend/health_metrics.go'), 'utf8');
+    for (const { value } of SITE_HEALTH_METRICS) {
+      expect(go).toContain(`"${value}"`);
+    }
+    expect(new Set(SITE_HEALTH_METRICS.map((m) => m.value)).size).toBe(SITE_HEALTH_METRICS.length);
+    expect(SITE_HEALTH_METRICS.map((m) => m.value)).toEqual(expect.arrayContaining(DEFAULT_HEALTH_METRICS));
+    // The description says which metrics cost more requests or exclude each other.
+    const names = (list: string): string[] => go.split(`${list} = []string{`)[1].split('}')[0].match(/\w+/g) ?? [];
+    for (const { value, description } of SITE_HEALTH_METRICS) {
+      expect([value, /^Summaries API/.test(description ?? '')]).toEqual([value, names('summaryOnly').includes(value!)]);
+      expect([value, /^Older API/.test(description ?? '')]).toEqual([value, names('siteHealthOnly').includes(value!)]);
+    }
+    // A new panel must work on a system of any size.
+    expect(DEFAULT_HEALTH_METRICS.filter((m) => names('summaryOnly').includes(m))).toEqual([]);
   });
 
   describe('Query Type display', () => {

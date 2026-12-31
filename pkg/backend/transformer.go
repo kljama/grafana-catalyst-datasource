@@ -158,6 +158,18 @@ func SiteHealthResponseToDataFrame(
 	refID string,
 	selectedMetrics []string,
 ) (*data.Frame, error) {
+	return siteHealthFrame(allSiteHealthData, refID, selectedMetrics, func(metric string) string { return metric }, getMetricValue)
+}
+
+// siteHealthFrame builds the frame. keyOf returns the field of the rows for a column, and
+// valueOf the value of that field in a row.
+func siteHealthFrame(
+	allSiteHealthData []map[string]any,
+	refID string,
+	selectedMetrics []string,
+	keyOf func(metric string) string,
+	valueOf func(row map[string]any, key string) (any, bool),
+) (*data.Frame, error) {
 	// Handle empty data case
 	if len(allSiteHealthData) == 0 {
 		frame := data.NewFrame(refID)
@@ -216,7 +228,7 @@ func SiteHealthResponseToDataFrame(
 	// Helper to determine field type by inspecting all data items
 	inferMetricType := func(key string) data.FieldType {
 		for _, item := range allSiteHealthData {
-			val, exists := getMetricValue(item, key)
+			val, exists := valueOf(item, key)
 			if !exists || val == nil {
 				continue
 			}
@@ -233,8 +245,11 @@ func SiteHealthResponseToDataFrame(
 		return data.FieldTypeNullableFloat64
 	}
 
+	keys := []string{"siteName", "siteId"} // of the columns
 	for _, metric := range metricsToAdd {
-		fieldType := inferMetricType(metric)
+		key := keyOf(metric)
+		keys = append(keys, key)
+		fieldType := inferMetricType(key)
 		switch fieldType {
 		case data.FieldTypeNullableBool:
 			frame.Fields = append(frame.Fields, data.NewField(metric, nil, make([]*bool, 0, len(allSiteHealthData))))
@@ -247,8 +262,8 @@ func SiteHealthResponseToDataFrame(
 
 	// Populate the frame rows
 	for _, item := range allSiteHealthData {
-		for _, field := range frame.Fields {
-			value, exists := getMetricValue(item, field.Name)
+		for i, field := range frame.Fields {
+			value, exists := valueOf(item, keys[i])
 			if !exists || value == nil {
 				field.Append(nil)
 				continue

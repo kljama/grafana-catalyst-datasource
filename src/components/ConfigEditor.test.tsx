@@ -54,7 +54,7 @@ describe('ConfigEditor', () => {
     it('should render without crashing', () => {
       render(<ConfigEditor {...defaultProps} />);
 
-      expect(screen.getByText('API Endpoint')).toBeInTheDocument();
+      expect(screen.getByText('Default query type')).toBeInTheDocument();
       expect(screen.getByText('Catalyst Base URL')).toBeInTheDocument();
       expect(screen.getByText('Skip TLS verification')).toBeInTheDocument();
       expect(screen.getByText('Username')).toBeInTheDocument();
@@ -727,6 +727,25 @@ describe('ConfigEditor', () => {
       fireEvent.click(screen.getByText('Reset'));
       expect(saved.secureJsonFields.tlsCACert).toBe(false);
       expect(saved.secureJsonData?.tlsCACert).toBe('');
+    });
+  });
+
+  describe('Stored user name', () => {
+    it('is shown as configured and can be replaced', () => {
+      const onOptionsChange = jest.fn();
+      const options = { jsonData: { baseUrl: 'https://cc' }, secureJsonFields: { username: true, password: true }, secureJsonData: {} } as any;
+      render(<ConfigEditor options={options} onOptionsChange={onOptionsChange} />);
+      expect(screen.queryByPlaceholderText('dnac-api-user')).toBeDisabled();
+      fireEvent.click(screen.getAllByRole('button', { name: /reset/i })[0]);
+      const changed = onOptionsChange.mock.calls[0][0];
+      expect(changed.secureJsonFields).toEqual({ username: false, password: true });
+      expect(changed.secureJsonData).toEqual({ username: '' });
+    });
+
+    it('is readable while it is typed', () => {
+      const options = { jsonData: {}, secureJsonFields: {}, secureJsonData: {} } as any;
+      render(<ConfigEditor options={options} onOptionsChange={jest.fn()} />);
+      expect(screen.getByPlaceholderText('dnac-api-user')).not.toHaveAttribute('type', 'password');
     });
   });
 });

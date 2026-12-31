@@ -76,6 +76,9 @@ func TestEndpointURLs(t *testing.T) {
 		"https://h/p/dna/intent?":               "https://h/p/dna/intent/api/v1/site-health",
 		"https://gw/proxy/dnac/dna/data/api/v1": "https://gw/proxy/dnac/dna/intent/api/v1/site-health",
 	} {
+		if got, err := HealthSummariesURL(base); err != nil || got != strings.Replace(want, "/dna/intent/api/v1/site-health", "/dna/data/api/v1/siteHealthSummaries", 1) {
+			t.Errorf("HealthSummariesURL(%q) = %q, %v", base, got, err)
+		}
 		if got, err := SiteHealthURL(base); err != nil || got != want {
 			t.Errorf("SiteHealthURL(%q) = %q, %v; want %q", base, got, err, want)
 		}

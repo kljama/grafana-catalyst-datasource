@@ -5,6 +5,59 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-31
+
+Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
+
+This release adds the site health summaries API and corrects the editors and dashboard variables. It was tested with a simulated server that follows the API specification, not with real site health data.
+
+### Before you update
+Saved site health panels and alert rules keep their rows, columns and values, with the same number of requests. The exceptions are hand-written queries, because the editor of 1.5.0 could not save these:
+
+- **Metrics that 1.5.0 did not know,** for example `issueCount`, were empty columns. They now have values. An alert rule on such a column can start to fire.
+- **Such a metric together with one of the older API,** for example `networkHealthAverage`, is an error. Use two queries.
+- **The column `siteHierarchy`** was empty and now has the full path. It needs the site list: if that fails, the whole query is an error. Before, the other columns still had values.
+
+Changes for other panels:
+
+- **The site type** was a free text. Area and building stay as they are, and the text `BUILDING, AREA`, which Catalyst Center refused, now means both. Another text is an error of the plugin; before, Catalyst Center refused it. Issue queries ignore the site type, as before.
+- **Panels with variables show other rows,** because these variables now filter:
+  - Site variables with several values or "All": the panel was empty and now shows the selection. This includes site health with `*` as custom "All" value, which now shows all sites.
+  - Variables in Priority, Status, Site Type and Issue Type of hand-written queries were not replaced. A priority or status variable did not filter, so the panel showed all; it now shows the selection.
+  - Variables in Metrics and Parent Site ID of hand-written queries were not replaced either. The column of a metric variable was empty and had the name of the variable, for example `$metric`. It now has values and the name of the metric: change overrides and transformations that use the old name. A panel with a variable as parent site ID was empty.
+  - `$device` and `$mac` from the variable queries `devices` and `macs`: the variable was empty, so the panel showed **all** issues. It now shows only those of the selected devices, which are **fewer**.
+- **Device ID, Device IP, MAC Address and Issue Type** are split at commas, and blanks around a value are removed. Such texts found nothing before. A text of blanks only is no filter any more.
+- **The variable `sites` returns all sites**, not only those with recent issues. Its text is now the full path; the value is still the ID. A regular expression on the text may need a change. A panel or row that is repeated over this variable is repeated for every site: use a search text or select sites, because each repetition sends its own requests.
+- **A query whose filters need more than 6,900 bytes** is an error before it is sent. A gateway of Catalyst Center refused such requests at about 7 KB.
+- Panels saved with this version can fail in 1.5.0, because several site types are saved as a list.
+
+### Known limits
+- **Site health still has the rows "All Sites" and "All Buildings"**, which count every site a second time. Select a site type and leave out these rows before you add up values. Queries with a metric of the site health summaries API do not have them.
+- **Site health with a selected site** shows only the sites directly below it. A site that was picked in 1.5.0 also shows other sites with the same name; pick it again to change that. Queries with a metric of the site health summaries API show all sites below the selected one and nothing else.
+- **The site health summaries API costs more requests:** one per 20 sites, the older API one per 50. A query can read at most 800 sites; with more, it is an error at once. Select sites or a site type. Panels with the same filters and time range that load together share the requests. On a large system these panels can use up the request limit of Catalyst Center, and then other panels fail too.
+- **If the site health summaries API answers that it does not exist** (404, 405 or 501) or refuses the token, all queries that need it fail for 30 seconds, even if only one query caused it. Other queries are not affected.
+- **After a site is renamed,** a query with a parent site and a metric of the site health summaries API can miss this site, without a notice, until the site list is read again. This takes 5 minutes, or longer if the site list fails.
+- **If the older site health API has no number of wired or wireless clients,** the column shows the number of healthy ones instead, as in 1.5.0.
+
+### Added
+- **Site health:** issue counts (total, P1 to P4), client data usage, health percentages per device type and floors, from the site health summaries API. If this API fails or its answer is not complete, the query is an error, so an alert rule notices it. Also the full site path, with both APIs.
+- **The query inspector** shows which API answered a site health query.
+- **Dashboard variables** can be selected in all pickers of the query editor.
+- **Several values**, separated by commas, in Device ID, Device IP, MAC Address and Issue Type. A text with the value `*` is not split and is sent as before.
+- **AI-Driven and Global Issues** can also select the issues that are not AI-driven or not global.
+- **Notices** for metrics that the API does not have and for unknown priorities and statuses.
+
+### Changed
+- **The site picker** shows full paths and reads the site list once per editor.
+- **A new site health query** starts with six metrics of the older API. Saved queries without metrics still show all columns of that API.
+- **The setting "API Endpoint"** is now called "Default query type". It never affected saved queries.
+
+### Fixed
+- **Site variables with several values or "All"** gave an empty table.
+- **The variables `devices` and `macs`** were always empty. They use the time range of the dashboard, at least 24 hours.
+- **Parent Site** accepts a path such as `Global/Austria/Vienna`. In 1.5.0 it found nothing.
+- **The user name** in the data source settings looked empty although it was stored.
+
 ## [1.5.0] - 2026-12-31
 
 Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.

@@ -14,8 +14,10 @@ const (
 	defaultIssueLimit = 100
 	maxIssueLimit     = 1000
 	maxSitesPerQuery  = 50
-	maxMetrics        = 200 // selected metrics or discovered columns of a site health query
-	maxFieldLength    = 512 // bytes of one filter value
+	maxSelectedSites  = 10000 // before sites below other selected sites are removed
+	maxFilterValues   = 125   // devices, addresses or issue names per query; a variable has at most as many
+	maxMetrics        = 200   // selected metrics or discovered columns of a site health query
+	maxFieldLength    = 512   // bytes of one filter value
 
 	// Sizes. ADR-0007 compares them with real answers: a page needs less than 0.5 MiB,
 	// and the largest appliance supports 10,000 sites.
@@ -28,8 +30,18 @@ const (
 	cellBytes        = 12        // one empty cell of it; also covers its memory
 
 	maxErrorBytes         = 64 << 10 // error body that is searched for an errorCode
-	maxListPages          = 200      // site list and site health
+	maxListPages          = 200      // site list and older site health
 	maxConcurrentRequests = 5        // per data source
+
+	// Site health summaries: 40 requests leave room for other panels below 50 requests
+	// per minute, and need 20 s at 0.5 s per answer (ADR-0018).
+	maxSummaryPages  = 40
+	maxSummaryRows   = maxSummaryPages * healthSummariesPageSize
+	summariesTimeout = time.Minute // all pages of one filter
+
+	// Bytes of the parameters of one request. The gateway of a real system answered 431
+	// at 7 KB; 125 device IDs need 6.8 KB.
+	maxParamBytes = 6900
 
 	requestTimeout   = 30 * time.Second // one HTTP request
 	queryTimeout     = 2 * time.Minute  // one query with all its pages
@@ -58,25 +70,30 @@ const (
 func (q *QueryModel) validate() error {
 	q.SiteID = uniqueStrings(q.SiteID)
 	q.SiteName = uniqueStrings(q.SiteName)
+	if len(q.SiteID) > 0 && len(q.SiteName) > maxSitesPerQuery {
+		q.SiteName = nil // labels of a selection that is larger than 1.5.0 allowed
+	}
 	q.Metrics = uniqueStrings(q.Metrics)
 	for _, l := range []struct {
 		name string
 		n    int
 		max  int
 	}{
-		{"sites", len(q.SiteID), maxSitesPerQuery},
+		{"sites", len(q.SiteID), q.maxSites()},
 		{"site names", len(q.SiteName), maxSitesPerQuery},
 		{"metrics", len(q.Metrics), maxMetrics},
+		{"devices", len(q.NetworkDeviceID.Values()), maxFilterValues},
+		{"device IP addresses", len(q.NetworkDeviceIP.Values()), maxFilterValues},
+		{"MAC addresses", len(q.MACAddress.Values()), maxFilterValues},
+		{"issue names", len(q.IssueName.Values()), maxFilterValues},
 	} {
 		if l.n > l.max {
-			return fmt.Errorf("the query selects %d %s, the maximum is %d", l.n, l.name, l.max)
+			return tooManyError(l.n, l.name, l.max)
 		}
 	}
-	values := []string{
-		q.QueryType, q.NetworkDeviceID, q.NetworkDeviceIP, q.MACAddress, q.IssueName, q.SiteType,
-		q.ParentSiteName, q.ParentSiteID, q.IssueStatus, q.DeviceID, q.Severity,
-	}
-	values = slices.Concat(values, q.SiteID, q.SiteName, q.Metrics)
+	values := []string{q.QueryType, q.ParentSiteName, q.ParentSiteID, q.IssueStatus, q.DeviceID, q.Severity}
+	values = slices.Concat(values, q.NetworkDeviceID.Values(), q.NetworkDeviceIP.Values(), q.MACAddress.Values(), q.IssueName.Values(),
+		q.SiteType, q.Priority, q.Status, q.SiteID, q.SiteName, q.Metrics)
 	for _, v := range values {
 		if len(v) > maxFieldLength {
 			return errors.New("a filter value of the query is too long")
@@ -85,17 +102,58 @@ func (q *QueryModel) validate() error {
 	// A site ID goes into a filter with wildcards (ADR-0011), so "**" would select all
 	// sites. "*" is the only wildcard of the API specification.
 	for _, id := range q.SiteID {
-		if id != allSitesValue && strings.Contains(id, "*") {
+		if id != starValue && strings.Contains(id, "*") {
 			return errSiteWildcard
 		}
 	}
+	// The editor of 1.5.0 kept the site type when the query type was changed to issues.
+	if strings.TrimSpace(q.QueryType) != "siteHealth" {
+		return nil
+	}
+	return q.normalizeSiteType()
+}
+
+// maxSites is the limit for site IDs before the site list is known. "All" of a variable
+// can select thousands; dsInstance.reduceSites removes those that add nothing.
+func (q *QueryModel) maxSites() int {
+	if slices.ContainsFunc(q.SiteID, func(id string) bool { return !uuidPattern.MatchString(id) }) {
+		return maxSitesPerQuery
+	}
+	return maxSelectedSites
+}
+
+// normalizeSiteType brings the site types into the spelling of the API. The API does not
+// report a wrong type, so it is an error here.
+func (q *QueryModel) normalizeSiteType() error {
+	var types StringList
+	for _, text := range q.SiteType {
+		for _, t := range CommaList(text).Values() {
+			t = strings.ToLower(t)
+			switch t {
+			case typeArea, typeBuilding, typeFloor:
+				if !slices.Contains(types, t) {
+					types = append(types, t)
+				}
+			default:
+				return fmt.Errorf("unknown site type '%s'; use area, building or floor", t)
+			}
+		}
+	}
+	slices.Sort(types)
+	q.SiteType = types
 	return nil
 }
 
-// allSitesValue is the usual "All" value of a dashboard variable.
-const allSitesValue = "*"
+func tooManyError(n int, what string, limit int) error {
+	return fmt.Errorf("the query selects %d %s, the maximum is %d", n, what, limit)
+}
 
-var errSiteWildcard = errors.New("a site ID of the query contains the wildcard *; use complete site IDs, or a single * for all sites")
+// starValue means in each filter what it meant in 1.5.0 (ADR-0017). As a site ID it selects
+// all issues, but no row of site health. "All" of a variable does not arrive as "*" in
+// the list filters: see selectsAll in src/interpolation.ts.
+const starValue = "*"
+
+var errSiteWildcard = errors.New("a site ID of the query contains the wildcard *; use complete site IDs, or no site for all sites")
 
 // issueLimit returns the row limit of an issues query, and the notice to show if
 // that limit cuts the result although the user did not ask for it.

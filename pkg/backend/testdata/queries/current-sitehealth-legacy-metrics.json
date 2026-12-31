@@ -1,8 +1,7 @@
 {
   "name": "current-sitehealth-legacy-metrics",
   "source": "Saved by the current (pre-1.2.0) query editor",
-  "pending": "WP4.2",
-  "description": "Site-health query with metric names of the legacy site-health API. 1.2.0 migrates them to siteHealthSummaries names (WP4.2).",
+  "description": "Site-health query with metric names of the legacy site-health API. That API answers them, as in 1.5.0 (ADR-0018).",
   "query": {
     "datasource": {
       "type": "grafana-catalyst-datasource",
@@ -25,16 +24,16 @@
   "expect": {
     "params": {
       "siteType": [
-        "building"
+        "BUILDING"
       ]
     },
     "metrics": [
       "clientCount",
-      "wiredClientCount",
-      "wirelessClientCount",
-      "networkDeviceGoodHealthPercentage",
-      "accessDeviceGoodHealthCount",
-      "switchDeviceCount"
+      "numberOfWiredClients",
+      "totalNumberOfActiveWirelessClients",
+      "healthyNetworkDevicePercentage",
+      "accessGoodCount",
+      "switchDeviceTotalCount"
     ]
   }
 }

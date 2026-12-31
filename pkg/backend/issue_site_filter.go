@@ -15,7 +15,7 @@ import (
 //
 // The site list only adds to the filter, so a missing or slow list is no error.
 func (i *dsInstance) issueSiteFilter(ctx context.Context, siteIDs []string) (patterns []string, notice string) {
-	if len(siteIDs) == 0 || slices.Contains(siteIDs, allSitesValue) {
+	if len(siteIDs) == 0 || slices.Contains(siteIDs, starValue) {
 		return nil, ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, siteLookupTimeout)
@@ -24,10 +24,15 @@ func (i *dsInstance) issueSiteFilter(ctx context.Context, siteIDs []string) (pat
 	if listErr != nil {
 		log.DefaultLogger.Debug("Site list is unavailable, filtering by the site IDs alone", "err", listErr)
 	}
+	return i.sitePatterns(siteIDs, listErr)
+}
 
+// sitePatterns is issueSiteFilter without a request. listErr says why there is no site
+// list.
+func (i *dsInstance) sitePatterns(siteIDs []string, listErr error) (patterns []string, notice string) {
 	unknown := 0
 	for _, id := range siteIDs {
-		site, err := i.sites.GetSiteByID(ctx, id)
+		site, err := i.sites.GetSiteByID(context.Background(), id)
 		pattern := id
 		switch {
 		case err == nil && strings.EqualFold(site.Type, "global"):

@@ -1,0 +1,2248 @@
+{
+ "health, ID": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID after another": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\"]",
+   "[77]",
+   "[30]"
+  ]
+ },
+ "health, ID after another, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\"]",
+   "[77]",
+   "[30]"
+  ]
+ },
+ "health, ID and label": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID and label, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID and name": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\",\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\",\"00000000-0000-4000-8000-000000000007\"]",
+   "[77,77]",
+   "[30,60]"
+  ]
+ },
+ "health, ID and name, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\",\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\",\"00000000-0000-4000-8000-000000000007\"]",
+   "[77,77]",
+   "[30,60]"
+  ]
+ },
+ "health, ID and parent": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID and parent, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID as text": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID as text, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID before another": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\"]",
+   "[77]",
+   "[30]"
+  ]
+ },
+ "health, ID before another, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\"]",
+   "[77]",
+   "[30]"
+  ]
+ },
+ "health, ID next to a floor": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID next to a floor, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, ID, another and labels": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\",\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\",\"00000000-0000-4000-8000-000000000007\"]",
+   "[77,77]",
+   "[30,60]"
+  ]
+ },
+ "health, ID, another and labels, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64"
+  ],
+  "values": [
+   "[\"HQ\",\"HQ\"]",
+   "[\"00000000-0000-4000-8000-000000000004\",\"00000000-0000-4000-8000-000000000007\"]",
+   "[77,77]",
+   "[30,60]"
+  ]
+ },
+ "health, name": {
+  "requests": [
+   "sites?limit=500\u0026offset=1",
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "error": "site '*' not found"
+ },
+ "health, name after another": {
+  "requests": [
+   "sites?limit=500\u0026offset=1",
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "error": "site '*' not found"
+ },
+ "health, name after another, BUILDING": {
+  "requests": [
+   "sites?limit=500\u0026offset=1",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "error": "site '*' not found"
+ },
+ "health, name, BUILDING": {
+  "requests": [
+   "sites?limit=500\u0026offset=1",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ],
+  "error": "site '*' not found"
+ },
+ "health, parent ID": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, parent ID, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, parent name": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "health, parent name, BUILDING": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING"
+  ]
+ },
+ "history": {
+  "requests": [
+   "site-health?limit=50\u0026offset=1\u0026siteType=AREA\u0026timestamp=T",
+   "site-health?limit=50\u0026offset=1\u0026siteType=BUILDING\u0026timestamp=T",
+   "site-health?limit=50\u0026offset=51\u0026siteType=BUILDING\u0026timestamp=T"
+  ],
+  "columns": [
+   "siteName:[]*string",
+   "siteId:[]*string",
+   "accessGoodCount:[]*float64",
+   "applicationHealth:[]*float64",
+   "healthyNetworkDevicePercentage:[]*float64",
+   "networkHealthAverage:[]*float64",
+   "numberOfClients:[]*float64",
+   "numberOfNetworkDevice:[]*float64",
+   "numberOfWiredClients:[]*float64",
+   "parentSiteId:[]*string",
+   "parentSiteName:[]*string",
+   "siteType:[]*string",
+   "wiredGoodClients:[]*float64"
+  ],
+  "values": [
+   "[\" All Sites\",\"Österreich\",\"Wien\",\"Graz\",\" All Buildings\",\"HQ\",\"HQ\",\"Branch 0\",\"Branch 1\",\"Branch 2\",\"Branch 3\",\"Branch 4\",\"Branch 5\",\"Branch 6\",\"Branch 7\",\"Branch 8\",\"Branch 9\",\"Branch 10\",\"Branch 11\",\"Branch 12\",\"Branch 13\",\"Branch 14\",\"Branch 15\",\"Branch 16\",\"Branch 17\",\"Branch 18\",\"Branch 19\",\"Branch 20\",\"Branch 21\",\"Branch 22\",\"Branch 23\",\"Branch 24\",\"Branch 25\",\"Branch 26\",\"Branch 27\",\"Branch 28\",\"Branch 29\",\"Branch 30\",\"Branch 31\",\"Branch 32\",\"Branch 33\",\"Branch 34\",\"Branch 35\",\"Branch 36\",\"Branch 37\",\"Branch 38\",\"Branch 39\",\"Branch 40\",\"Branch 41\",\"Branch 42\",\"Branch 43\",\"Branch 44\",\"Branch 45\",\"Branch 46\",\"Branch 47\",\"Branch 48\",\"Branch 49\",\"Branch 50\",\"Branch 51\",\"Branch 52\",\"Branch 53\",\"Branch 54\",\"Branch 55\",\"Branch 56\",\"Branch 57\",\"Branch 58\",\"Branch 59\"]",
+   "[\"\",\"00000000-0000-4000-8000-000000000002\",\"00000000-0000-4000-8000-000000000003\",\"00000000-0000-4000-8000-000000000006\",\" All Buildings\",\"00000000-0000-4000-8000-000000000004\",\"00000000-0000-4000-8000-000000000007\",\"00000000-0000-4000-8000-000000000009\",\"00000000-0000-4000-8000-000000000010\",\"00000000-0000-4000-8000-000000000011\",\"00000000-0000-4000-8000-000000000012\",\"00000000-0000-4000-8000-000000000013\",\"00000000-0000-4000-8000-000000000014\",\"00000000-0000-4000-8000-000000000015\",\"00000000-0000-4000-8000-000000000016\",\"00000000-0000-4000-8000-000000000017\",\"00000000-0000-4000-8000-000000000018\",\"00000000-0000-4000-8000-000000000019\",\"00000000-0000-4000-8000-000000000020\",\"00000000-0000-4000-8000-000000000021\",\"00000000-0000-4000-8000-000000000022\",\"00000000-0000-4000-8000-000000000023\",\"00000000-0000-4000-8000-000000000024\",\"00000000-0000-4000-8000-000000000025\",\"00000000-0000-4000-8000-000000000026\",\"00000000-0000-4000-8000-000000000027\",\"00000000-0000-4000-8000-000000000028\",\"00000000-0000-4000-8000-000000000029\",\"00000000-0000-4000-8000-000000000030\",\"00000000-0000-4000-8000-000000000031\",\"00000000-0000-4000-8000-000000000032\",\"00000000-0000-4000-8000-000000000033\",\"00000000-0000-4000-8000-000000000034\",\"00000000-0000-4000-8000-000000000035\",\"00000000-0000-4000-8000-000000000036\",\"00000000-0000-4000-8000-000000000037\",\"00000000-0000-4000-8000-000000000038\",\"00000000-0000-4000-8000-000000000039\",\"00000000-0000-4000-8000-000000000040\",\"00000000-0000-4000-8000-000000000041\",\"00000000-0000-4000-8000-000000000042\",\"00000000-0000-4000-8000-000000000043\",\"00000000-0000-4000-8000-000000000044\",\"00000000-0000-4000-8000-000000000045\",\"00000000-0000-4000-8000-000000000046\",\"00000000-0000-4000-8000-000000000047\",\"00000000-0000-4000-8000-000000000048\",\"00000000-0000-4000-8000-000000000049\",\"00000000-0000-4000-8000-000000000050\",\"00000000-0000-4000-8000-000000000051\",\"00000000-0000-4000-8000-000000000052\",\"00000000-0000-4000-8000-000000000053\",\"00000000-0000-4000-8000-000000000054\",\"00000000-0000-4000-8000-000000000055\",\"00000000-0000-4000-8000-000000000056\",\"00000000-0000-4000-8000-000000000057\",\"00000000-0000-4000-8000-000000000058\",\"00000000-0000-4000-8000-000000000059\",\"00000000-0000-4000-8000-000000000060\",\"00000000-0000-4000-8000-000000000061\",\"00000000-0000-4000-8000-000000000062\",\"00000000-0000-4000-8000-000000000063\",\"00000000-0000-4000-8000-000000000064\",\"00000000-0000-4000-8000-000000000065\",\"00000000-0000-4000-8000-000000000066\",\"00000000-0000-4000-8000-000000000067\",\"00000000-0000-4000-8000-000000000068\"]",
+   "[null,5,5,5,null,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]",
+   "[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]",
+   "[null,90,90,90,null,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90]",
+   "[50,77,77,77,50,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77,77]",
+   "[7,10,20,50,7,30,60,80,90,100,110,120,130,140,150,160,170,180,190,200,210,220,230,240,250,260,270,280,290,300,310,320,330,340,350,360,370,380,390,400,410,420,430,440,450,460,470,480,490,500,510,520,530,540,550,560,570,580,590,600,610,620,630,640,650,660,670]",
+   "[999,1,2,5,999,3,6,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67]",
+   "[7,4,8,20,7,12,24,32,36,40,44,48,52,56,60,64,68,72,76,80,84,88,92,96,100,104,108,112,116,120,124,128,132,136,140,144,148,152,156,160,164,168,172,176,180,184,188,192,196,200,204,208,212,216,220,224,228,232,236,240,244,248,252,256,260,264,268]",
+   "[null,\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\",\"00000000-0000-4000-8000-000000000002\",null,\"00000000-0000-4000-8000-000000000003\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\",\"00000000-0000-4000-8000-000000000006\"]",
+   "[null,\"Global\",\"Österreich\",\"Österreich\",null,\"Wien\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\",\"Graz\"]",
+   "[\"area\",\"area\",\"area\",\"area\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\",\"building\"]",
+   "[7,null,null,null,7,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]"
+  ]
+ },
+ "issues, ID": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID after another": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID and label": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID and name": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID and parent": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID as text": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID before another": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID next to a floor": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, ID, another and labels": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, deviceId": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueName  * ": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026name=+%2A+\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueName *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026name=%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueName *,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026name=%2A%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueName *,x": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026name=%2A%2Cx\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueName 68:*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026name=68%3A%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueName x, *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026name=x%2C+%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueName x,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026name=x%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, issueStatus": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, macAddress  * ": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026macAddress=+%2A+\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, macAddress *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026macAddress=%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, macAddress *,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026macAddress=%2A%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, macAddress *,x": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026macAddress=%2A%2Cx\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, macAddress 68:*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026macAddress=68%3A%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, macAddress x, *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026macAddress=x%2C+%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, macAddress x,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026macAddress=x%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, name": {
+  "requests": [
+   "sites?limit=500\u0026offset=1"
+  ],
+  "error": "site '*' not found"
+ },
+ "issues, name after another": {
+  "requests": [
+   "sites?limit=500\u0026offset=1"
+  ],
+  "error": "site '*' not found"
+ },
+ "issues, networkDeviceId  * ": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceId=+%2A+\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceId *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceId=%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceId *,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceId=%2A%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceId *,x": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceId=%2A%2Cx\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceId 68:*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceId=68%3A%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceId x, *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceId=x%2C+%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceId x,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceId=x%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceIpAddress  * ": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceIpAddress=+%2A+\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceIpAddress *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceIpAddress=%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceIpAddress *,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceIpAddress=%2A%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceIpAddress *,x": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceIpAddress=%2A%2Cx\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceIpAddress 68:*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceIpAddress=68%3A%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceIpAddress x, *": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceIpAddress=x%2C+%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, networkDeviceIpAddress x,*": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026networkDeviceIpAddress=x%2C%2A\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, parent ID": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, parent name": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, priority \"*\"": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, priority [\"*\",\"P2\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026priority=P2\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, priority [\"*\",\"x\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, priority [\"*\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, priority [\"P2\",\"*\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026priority=P2\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, severity": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, status \"*\"": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, status [\"*\",\"RESOLVED\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T\u0026status=resolved"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, status [\"*\",\"x\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, status [\"*\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ },
+ "issues, status [\"RESOLVED\",\"*\"]": {
+  "requests": [
+   "assuranceIssues?endTime=T\u0026limit=25\u0026offset=1\u0026order=desc\u0026sortBy=mostRecentOccurredTime\u0026startTime=T\u0026status=resolved"
+  ],
+  "columns": [
+   "Time:[]time.Time",
+   "Issue ID:[]string",
+   "Title:[]string",
+   "Priority:[]string",
+   "Status:[]string",
+   "Category:[]string",
+   "Device ID:[]string",
+   "MAC:[]string",
+   "Site Name:[]string",
+   "Parent Site:[]string",
+   "Details:[]string",
+   "Issue Type:[]string",
+   "Entity Type:[]string",
+   "Last Occurred:[]*time.Time"
+  ],
+  "values": [
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]",
+   "[]"
+  ]
+ }
+}

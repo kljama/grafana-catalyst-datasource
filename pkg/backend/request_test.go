@@ -23,6 +23,9 @@ var callPaths = map[string]func(ds *Datasource, pc backend.PluginContext) error{
 	"site health query": func(ds *Datasource, pc backend.PluginContext) error {
 		return queryErr(ds, pc, `{"queryType":"siteHealth"}`)
 	},
+	"site health summaries query": func(ds *Datasource, pc backend.PluginContext) error {
+		return queryErr(ds, pc, `{"queryType":"siteHealth","siteType":"floor"}`)
+	},
 	"sites resource":  func(ds *Datasource, pc backend.PluginContext) error { return resourceErr(ds, pc, "sites") },
 	"issues resource": func(ds *Datasource, pc backend.PluginContext) error { return resourceErr(ds, pc, "issues") },
 }
@@ -173,7 +176,7 @@ func TestRetryAfter(t *testing.T) {
 func TestHTMLAnswerIsAnError(t *testing.T) {
 	for name, call := range callPaths {
 		f := newFakeCC(t)
-		for _, ep := range []fakeEndpoint{epIssues, epSites, epSiteHealthV1} {
+		for _, ep := range []fakeEndpoint{epIssues, epSites, epSiteHealthV1, epSiteHealthSummaries} {
 			f.SetHTML(ep, true)
 		}
 		if err := call(NewDatasource(), f.pluginContext("u")); err == nil || !strings.Contains(err.Error(), "something else than API data") {
@@ -405,9 +408,12 @@ func TestConcurrentRequestsAreLimited(t *testing.T) {
 
 // Pages of a server that ignores the limit, and that never ends.
 func TestPagingIsBounded(t *testing.T) {
-	var n atomic.Int64
+	var n, summaries atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/siteHealthSummaries") {
+			summaries.Add(1)
+		}
 		items := make([]string, 600)
 		for i := range items {
 			items[i] = fmt.Sprintf(`{"id":"%d-%d","siteId":"%d-%d","name":"S","siteHierarchy":"S"}`, n.Load(), i, n.Load(), i)
@@ -419,6 +425,13 @@ func TestPagingIsBounded(t *testing.T) {
 	dr := secQuery(context.Background(), NewDatasource(), pc, `{"queryType":"siteHealth","siteType":"AREA"}`)
 	if n.Load() != maxListPages || frameRows(dr) != maxListPages*siteHealthPageSize || !frameHasNotice(dr, "not complete") {
 		t.Errorf("site health: %d requests, %d rows, error %v", n.Load(), frameRows(dr), dr.Error)
+	}
+	n.Store(0)
+	dr = secQuery(context.Background(), NewDatasource(), pc, `{"queryType":"siteHealth","metrics":["issueCount"]}`)
+	// The site list never ends either, until its limit. An incomplete result would be a
+	// wrong number for an alert rule, so it is an error.
+	if summaries.Load() != maxSummaryPages+1 || n.Load() > maxListPages+maxSummaryPages+1 || dr.Error == nil || !strings.Contains(dr.Error.Error(), "more than 800 sites") || len(dr.Frames) > 0 {
+		t.Errorf("site health summaries: %d requests, %d rows, error %v", n.Load(), frameRows(dr), dr.Error)
 	}
 	n.Store(0)
 	dr = secQuery(context.Background(), NewDatasource(), pc, `{"limit":60}`)

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -76,7 +75,7 @@ func errorResponse(err error) backend.DataResponse {
 
 // query runs one query:
 //  1. Parses and checks the query from the frontend.
-//  2. Resolves site names to IDs.
+//  2. Resolves the selected sites.
 //  3. Fetches the data (Client handles pagination and retries).
 //  4. Transforms the API response into a Grafana data.Frame.
 func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.DataResponse {
@@ -91,28 +90,14 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 		return errorResponse(err)
 	}
 	qm.TimeRange = q.TimeRange
+	qm.QueryType = strings.TrimSpace(qm.QueryType)
 	qm.normalize()
-
-	// Site names without IDs come from variables and hand-written queries. A name
-	// that cannot be resolved must not drop the filter: the result would show all
-	// sites.
-	unresolved := map[string]error{}
-	if len(qm.SiteID) == 0 {
-		for _, name := range qm.SiteName {
-			id, err := i.sites.GetSiteID(ctx, name)
-			if err != nil {
-				unresolved[name] = err
-				continue
-			}
-			qm.SiteID = append(qm.SiteID, id)
-		}
-	}
 
 	var frame *data.Frame
 	var err error
-	if strings.TrimSpace(qm.QueryType) == "siteHealth" {
-		frame, err = i.querySiteHealth(ctx, &qm, q.RefID, unresolved)
-	} else if err = firstUnresolved(qm.SiteName, unresolved); err == nil {
+	if qm.QueryType == "siteHealth" {
+		frame, err = i.querySiteHealth(ctx, &qm, q.RefID)
+	} else {
 		frame, err = i.queryIssues(ctx, &qm, q.RefID)
 	}
 	if err != nil {
@@ -145,18 +130,39 @@ func frameSize(frame *data.Frame) int {
 	return size
 }
 
-// firstUnresolved returns the error of the first name that has one.
-func firstUnresolved(names []string, unresolved map[string]error) error {
-	for _, name := range names {
-		if err := unresolved[name]; err != nil {
-			return err
-		}
+// reduceSites removes selected sites that are below other selected ones if there are too
+// many for one request, as with "All" of a variable. The request finds the same.
+func (i *dsInstance) reduceSites(ctx context.Context, qm *QueryModel) error {
+	n := len(qm.SiteID)
+	if n <= maxSitesPerQuery {
+		return nil
+	}
+	if err := i.sites.EnsureCache(ctx); err != nil {
+		return fmt.Errorf("%w; whether some include the others could not be checked: %w", tooManyError(n, "sites", maxSitesPerQuery), err)
+	}
+	qm.SiteID = i.sites.WithoutSitesBelow(qm.SiteID)
+	if len(qm.SiteID) > maxSitesPerQuery {
+		return fmt.Errorf("%w. Sites below other selected sites do not count", tooManyError(len(qm.SiteID), "sites", maxSitesPerQuery))
 	}
 	return nil
 }
 
 // queryIssues handles the assurance issues query type (the default).
 func (i *dsInstance) queryIssues(ctx context.Context, qm *QueryModel, refID string) (*data.Frame, error) {
+	if err := i.reduceSites(ctx, qm); err != nil {
+		return nil, err
+	}
+	// Site names without IDs come from variables and hand-written queries. A name that
+	// cannot be resolved must not drop the filter: the result would show all sites.
+	if len(qm.SiteID) == 0 {
+		for _, name := range qm.SiteName {
+			id, err := i.sites.GetSiteID(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			qm.SiteID = append(qm.SiteID, id)
+		}
+	}
 	limit, cutNotice := qm.issueLimit()
 	var siteNotice string
 	if qm.siteHierarchyIDs, siteNotice = i.issueSiteFilter(ctx, qm.SiteID); siteNotice != "" {
@@ -194,79 +200,6 @@ func addNotices(frame *data.Frame, notices []string) {
 	for _, n := range notices {
 		frame.Meta.Notices = append(frame.Meta.Notices, data.Notice{Severity: data.NoticeSeverityWarning, Text: n})
 	}
-}
-
-// querySiteHealth handles the specific logic for the 'siteHealth' query type.
-// unresolved are the site names that are not in the site list or not unique there. The
-// rows carry names and hierarchies themselves, so such a name is an error only if no
-// row has it and the site list does not have it either. A site without a row, for
-// example a floor, is "no data".
-func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID string, unresolved map[string]error) (*data.Frame, error) {
-	// When siteType is not specified, Catalyst Center API defaults to AREA only.
-	// To ensure both areas and buildings (like child buildings under a city/area) are retrieved,
-	// we fetch both AREA and BUILDING.
-	siteTypes := []string{"AREA", "BUILDING"}
-	if t := strings.TrimSpace(qm.SiteType); t != "" {
-		siteTypes = []string{t}
-	}
-
-	var all []map[string]any
-	var firstErr error
-	failed, used := 0, 0
-	seen := make(map[string]struct{})
-	for _, siteType := range siteTypes {
-		q := *qm
-		q.SiteType = siteType
-		sites, incomplete, err := i.client.FetchAllSiteHealth(ctx, q, &used)
-		if err != nil {
-			failed++
-			if firstErr == nil {
-				firstErr = err
-			}
-			qm.notices = append(qm.notices, "Sites of type "+siteType+" are missing: "+err.Error())
-			continue
-		}
-		if incomplete {
-			qm.notices = append(qm.notices, "The list of sites of type "+siteType+" is not complete.")
-		}
-		for _, item := range sites {
-			if id := strings.ToLower(strings.TrimSpace(getMapStr(item, "siteId"))); id != "" {
-				if _, exists := seen[id]; exists {
-					continue
-				}
-				seen[id] = struct{}{}
-			}
-			all = append(all, item)
-		}
-	}
-	if failed == len(siteTypes) {
-		return nil, firstErr
-	}
-	// Filter data based on user selections: siteId, siteName, parentSiteId, parentSiteName
-	shown := filterSiteHealthData(all, *qm)
-	for _, name := range qm.SiteName {
-		err, missing := unresolved[name]
-		if !missing {
-			continue
-		}
-		var ambiguous *ambiguousSiteError
-		known := errors.As(err, &ambiguous) && !ambiguous.isPath
-		if !known && !slices.ContainsFunc(all, func(row map[string]any) bool { return siteMatchesQuery(row, nil, []string{name}) }) {
-			return nil, err
-		}
-		// Count the rows, not the site list: other filters and the site type can hide
-		// some of these sites.
-		n := 0
-		for _, row := range shown {
-			if rowHasSiteName(row, name) {
-				n++
-			}
-		}
-		if n > 1 {
-			qm.notices = append(qm.notices, fmt.Sprintf("%d sites are named '%s' in this result. Use the site ID to select one of them.", n, name))
-		}
-	}
-	return SiteHealthResponseToDataFrame(shown, refID, qm.Metrics)
 }
 
 // ---- CheckHealth ----
@@ -389,6 +322,8 @@ func (i *dsInstance) resourceIssues(ctx context.Context, rawURL string) ([]byte,
 	if err != nil {
 		return nil, err
 	}
+	// Variables read only the first pages: the newest issues must come first.
+	newestFirst(params)
 	limit, _ := strconv.Atoi(params.Get("limit"))
 	body, err := i.issuesPage(ctx, limit, params)
 	from, _ := strconv.ParseInt(params.Get("startTime"), 10, 64)

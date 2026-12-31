@@ -43,7 +43,7 @@ func (ts *tokenSource) passTime(d time.Duration) {
 // 30 seconds, after the first login and the one that renews its token.
 func TestSec_R3_RejectedTokenLoginsAreBounded(t *testing.T) {
 	f := newFakeCC(t)
-	for _, ep := range []fakeEndpoint{epIssues, epSites, epSiteHealthV1} {
+	for _, ep := range []fakeEndpoint{epIssues, epSites, epSiteHealthV1, epSiteHealthSummaries} {
 		f.SetStatus(ep, http.StatusUnauthorized)
 	}
 	ds, pc := NewDatasource(), f.pluginContext("u")
@@ -82,7 +82,7 @@ func TestSec_R3_OneRejectingAPIDoesNotAffectOthers(t *testing.T) {
 	for _, broken := range []struct {
 		ep    fakeEndpoint
 		query string
-	}{{epSiteHealthV1, `{"queryType":"siteHealth"}`}, {epSites, `{"siteName":["Wien"]}`}} {
+	}{{epSiteHealthV1, `{"queryType":"siteHealth"}`}, {epSiteHealthSummaries, `{"queryType":"siteHealth","siteType":"floor"}`}, {epSites, `{"siteName":["Wien"]}`}} {
 		f := newFakeCC(t)
 		f.SetStatus(broken.ep, http.StatusUnauthorized)
 		ds, pc := NewDatasource(), f.pluginContext("u")

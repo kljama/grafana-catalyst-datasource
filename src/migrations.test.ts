@@ -111,6 +111,20 @@ describe('migrateQuery', () => {
     expect('limit' in q).toBe(limit !== undefined);
   });
 
+  it.each([
+    ['BUILDING', ['building']],
+    ['building, Area', ['building', 'area']],
+    ['', []],
+    [['Floor', '$type'], ['floor', '$type']],
+  ])('site type %j becomes %j', (saved, siteType) => {
+    expect(migrateQuery({ refId: 'A', queryType: 'siteHealth', siteType: saved } as any).siteType).toEqual(siteType);
+  });
+
+  it('turns lists of a text field into one text', () => {
+    const q = migrateQuery({ refId: 'A', queryType: 'alerts', macAddress: ['a', 'b'], networkDeviceId: 'x' } as any);
+    expect(q).toMatchObject({ macAddress: 'a, b', networkDeviceId: 'x' });
+  });
+
   it('uses the same limits as the backend', () => {
     const go = readFileSync(join(__dirname, '../pkg/backend/limits.go'), 'utf8');
     expect(/\bdefaultIssueLimit\s*=\s*(\d+)/.exec(go)?.[1]).toBe(String(DEFAULT_ISSUE_LIMIT));

@@ -107,7 +107,7 @@ func TestQueryFixtures_Backend(t *testing.T) {
 
 			ep := epIssues
 			if q["queryType"] == "siteHealth" {
-				ep = epSiteHealthSummaries
+				ep = epSiteHealthV1 // saved metrics stay there (ADR-0018)
 			}
 			reqs := f.Requests(ep)
 			if len(reqs) == 0 {

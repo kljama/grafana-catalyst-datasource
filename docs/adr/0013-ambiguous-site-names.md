@@ -1,6 +1,6 @@
 # 0013: A site name that several sites have is an error
 
-Status: accepted (2026-12-30)
+Status: accepted (2026-12-30), extended by 0016: site health has floors since 1.6.0
 
 **Context.** Site names are unique only below the same parent. The plugin kept one ID per name, so a query for "HQ" silently used the last "HQ" of the site list. The site picker saves IDs and is not affected. Names without IDs come from variables and hand-written queries.
 

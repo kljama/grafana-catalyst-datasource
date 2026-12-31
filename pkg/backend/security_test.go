@@ -384,13 +384,13 @@ func TestSafe_QueryFieldsCannotInjectParameters(t *testing.T) {
 	cc := newFakeCC(t)
 	q := fmt.Sprintf(`{"macAddress":"%[1]s","networkDeviceId":"%[1]s","networkDeviceIpAddress":"%[1]s","issueName":"%[1]s","siteId":["%[1]s"],"priority":["%[1]s"],"status":["%[1]s"]}`, inj)
 	secQuery(context.Background(), NewDatasource(), cc.pluginContext("u"), q)
-	secQuery(context.Background(), NewDatasource(), cc.pluginContext("u"), fmt.Sprintf(`{"queryType":"siteHealth","siteType":"%s"}`, inj))
-	for _, r := range append(cc.Requests(epIssues), cc.Requests(epSiteHealthV1)...) {
+	secQuery(context.Background(), NewDatasource(), cc.pluginContext("u"), fmt.Sprintf(`{"queryType":"siteHealth","metrics":["issueCount"],"siteId":["%[1]s"],"parentSiteId":"%[1]s"}`, inj))
+	for _, r := range append(cc.Requests(epIssues), cc.Requests(epSiteHealthSummaries)...) {
 		if r.Query.Has("isGlobal") || r.Query.Has("a") || r.Query.Get("limit") == "999" || r.Query.Has("priority") || r.Query.Has("status") {
 			t.Errorf("injected: %v", r.Query)
 		}
 	}
-	if len(cc.Requests(epIssues)) == 0 || len(cc.Requests(epSiteHealthV1)) == 0 {
+	if len(cc.Requests(epIssues)) == 0 || len(cc.Requests(epSiteHealthSummaries)) == 0 {
 		t.Fatal("no upstream request; test proves nothing")
 	}
 }

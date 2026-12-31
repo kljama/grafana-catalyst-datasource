@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -247,7 +248,7 @@ func TestRevOK_LimitAndSiteCaps(t *testing.T) {
 	cc.addIssues(3000, cc.Sites[4])
 	ids := make([]string, 51)
 	for i := range ids {
-		ids[i] = fmt.Sprintf("%q", fakeUUID(i))
+		ids[i] = fmt.Sprintf("%q", fakeUUID(i+100)) // none includes another one
 	}
 	many := "[" + strings.Join(ids, ",") + "]"
 	for q, maxReq := range map[string]int{
@@ -282,6 +283,9 @@ func TestRevOK_ResourceTricks(t *testing.T) {
 		}
 		for _, q := range cc.Requests(epIssues)[n:] {
 			for k := range q.Query {
+				if fixed := map[string]string{"sortBy": "mostRecentOccurredTime", "order": "desc"}[k]; fixed != "" && slices.Equal(q.Query[k], []string{fixed}) {
+					continue // the plugin sorts, not the user
+				}
 				if k != "limit" && k != "offset" && k != "startTime" && k != "endTime" {
 					t.Errorf("%s forwarded %s", u, k)
 				}

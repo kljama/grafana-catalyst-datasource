@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Field, Input, InlineField, MultiSelect, Switch, AsyncSelect, Select } from '@grafana/ui';
+import { Button, Input, InlineField, RadioButtonGroup, Select } from '@grafana/ui';
 import type { QueryEditorProps, SelectableValue } from '@grafana/data';
 import { DataSource } from '../datasource';
 import {
@@ -12,12 +12,17 @@ import {
   QueryType,
 } from '../types';
 import { migrateQuery } from '../migrations';
+import { DEFAULT_HEALTH_METRICS, SITE_HEALTH_METRICS } from '../healthMetrics';
+import { ListPicker, SitePicker } from './pickers';
 
 // Props: Provided by Grafana plugin system
 type Props = QueryEditorProps<DataSource, CatalystQuery, CatalystJsonData>;
 
 // Delay between the last edit and saving plus running the query
 const COMMIT_DELAY_MS = 400;
+
+const LABEL_WIDTH = 16;
+const SEVERAL = 'Separate several values with commas.';
 
 /**
  * useQueryDraft: edits show at once and are saved and run together after a pause,
@@ -82,33 +87,22 @@ const STATUS_OPTIONS: Array<SelectableValue<CatalystIssueStatus>> = [
   { label: 'IGNORED', value: 'IGNORED' },
 ];
 
-const siteHealthMetricOptions: Array<SelectableValue<string>> = [
-  { label: 'Client Count (Total)', value: 'clientCount' },
-  { label: 'Total Clients (numberOfClients)', value: 'numberOfClients' },
-  { label: 'Connected Wired Clients (numberOfWiredClients)', value: 'numberOfWiredClients' },
-  { label: 'Total Connected Wired Clients', value: 'totalNumberOfConnectedWiredClients' },
-  { label: 'Active Wireless Clients (numberOfWirelessClients)', value: 'numberOfWirelessClients' },
-  { label: 'Total Active Wireless Clients', value: 'totalNumberOfActiveWirelessClients' },
-  { label: 'Wired Clients (Good)', value: 'wiredGoodClients' },
-  { label: 'Wireless Clients (Good)', value: 'wirelessGoodClients' },
-  { label: 'Healthy Network Device %', value: 'healthyNetworkDevicePercentage' },
-  { label: 'Healthy Clients %', value: 'healthyClientsPercentage' },
-  { label: 'Wired Client Health', value: 'clientHealthWired' },
-  { label: 'Wireless Client Health', value: 'clientHealthWireless' },
-  { label: 'Number of Network Devices', value: 'numberOfNetworkDevice' },
-  { label: 'Network Health Average', value: 'networkHealthAverage' },
-  { label: 'Network Health (Access)', value: 'networkHealthAccess' },
-  { label: 'Network Health (Core)', value: 'networkHealthCore' },
-  { label: 'Network Health (AP)', value: 'networkHealthAP' },
-  { label: 'Network Health (WLC)', value: 'networkHealthWLC' },
-  { label: 'Network Health (Switch)', value: 'networkHealthSwitch' },
-  { label: 'Access Devices (Total)', value: 'accessTotalCount' },
-  { label: 'Access Devices (Good)', value: 'accessGoodCount' },
-  { label: 'AP Devices (Good)', value: 'apDeviceGoodCount' },
-  { label: 'AP Devices (Total)', value: 'apDeviceTotalCount' },
-  { label: 'Switch Devices (Good)', value: 'switchDeviceGoodCount' },
-  { label: 'Switch Devices (Total)', value: 'switchDeviceTotalCount' },
+const SITE_TYPE_OPTIONS: Array<SelectableValue<string>> = [
+  { label: 'Area', value: 'area' },
+  { label: 'Building', value: 'building' },
+  { label: 'Floor', value: 'floor' },
 ];
+
+// A filter that can also ask for "no". The text 'false' differs from false, which older
+// versions saved for "no filter".
+type Tristate = 'any' | 'yes' | 'no';
+const TRISTATE_OPTIONS: Array<SelectableValue<Tristate>> = [
+  { label: 'Any', value: 'any' },
+  { label: 'Yes', value: 'yes' },
+  { label: 'No', value: 'no' },
+];
+const toTristate = (v: boolean | 'false' | undefined): Tristate => (v === 'false' ? 'no' : v ? 'yes' : 'any');
+const fromTristate = (v: Tristate): boolean | 'false' => (v === 'no' ? 'false' : v === 'yes');
 
 const queryTypeOptions: Array<SelectableValue<QueryType>> = [
   { label: 'Assurance Issues', value: 'assuranceIssues' },
@@ -128,43 +122,45 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
   // 'alerts' (v1.0.x and the default of new panels) is the old name of assuranceIssues.
   const queryType: QueryType = filters.queryType === 'siteHealth' ? 'siteHealth' : 'assuranceIssues';
 
-  const loadSiteOptions = async (inputValue: string) => {
-    try {
-      // No Grafana error popup: a failure is shown inside the picker (see catch).
-      const sites = await datasource.getResource('sites', undefined, { showErrorAlert: false });
-      const siteOptions = sites.map((site: { name: string; id: string }) => ({
-        label: site.name,
-        value: site.id,
-      }));
-
-      if (!inputValue) {
-        return siteOptions;
-      }
-
-      const filteredSites = siteOptions.filter((option: SelectableValue<string>) =>
-        option.label!.toLowerCase().includes(inputValue.toLowerCase())
-      );
-
-      return filteredSites;
-    } catch (error) {
-      console.error('Failed to load site options', error);
-      // Show the reason in the picker instead of an empty "No options found".
-      const err = error as { data?: { message?: string }; message?: string };
-      const reason = err?.data?.message ?? err?.message ?? String(error);
-      return [{ label: `Could not load sites: ${reason}`, value: '', isDisabled: true }];
-    }
-  };
+  const sitePicker = (tooltip: string) => (
+    <InlineField label="Site" labelWidth={LABEL_WIDTH} tooltip={tooltip}>
+      <SitePicker
+        datasource={datasource}
+        siteId={filters.siteId}
+        siteName={filters.siteName}
+        onChange={(siteId, siteName) => update({ siteId, siteName })}
+      />
+    </InlineField>
+  );
+  const textInput = (
+    label: string,
+    key: 'networkDeviceId' | 'networkDeviceIpAddress' | 'macAddress' | 'issueName' | 'parentSiteName',
+    placeholder: string,
+    tooltip?: string
+  ) => (
+    <InlineField label={label} labelWidth={LABEL_WIDTH} tooltip={tooltip}>
+      <Input
+        width={40}
+        value={filters[key] ?? ''}
+        onChange={(e) => update({ [key]: e.currentTarget.value })}
+        placeholder={placeholder}
+      />
+    </InlineField>
+  );
 
   // Render common and endpoint-specific filters
   return (
     <div className="gf-form-group" onBlur={flush}>
-      <InlineField label="Query Type" labelWidth={14}>
+      <InlineField label="Query Type" labelWidth={LABEL_WIDTH}>
         <Select
           width={40}
           options={queryTypeOptions}
           value={queryType}
           onChange={(v: SelectableValue<QueryType>) => {
-            update({ queryType: v.value! });
+            // No metrics means all of the older API, for saved queries. A new one starts
+            // with a useful selection.
+            const metrics = v.value === 'siteHealth' && !filters.metrics?.length ? DEFAULT_HEALTH_METRICS : filters.metrics;
+            update({ queryType: v.value!, metrics });
             flush();
           }}
         />
@@ -172,84 +168,46 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
 
       {queryType === 'siteHealth' ? (
         <>
-          <InlineField label="Site Type" labelWidth={14}>
-            <Input
-              width={40}
-              value={filters.siteType ?? ''}
-              onChange={(e) => update({ siteType: e.currentTarget.value })}
-              placeholder="e.g., BUILDING, AREA"
+          <InlineField
+            label="Site Type"
+            labelWidth={LABEL_WIDTH}
+            tooltip="Without a type: areas and buildings. An area includes the devices of its buildings, so select one type before you add up values. Floors come from the site health summaries API."
+          >
+            <ListPicker
+              label="Site Type"
+              options={SITE_TYPE_OPTIONS}
+              value={filters.siteType}
+              onChange={(siteType) => update({ siteType })}
+              placeholder="Area and building"
             />
           </InlineField>
-          <InlineField label="Parent Site" labelWidth={14}>
-            <Input
-              width={40}
-              value={filters.parentSiteName ?? ''}
-              onChange={(e) => update({ parentSiteName: e.currentTarget.value })}
-              placeholder="Filter by parent site name"
-            />
-          </InlineField>
-          <InlineField label="Site" labelWidth={14}>
-            <AsyncSelect
-              isMulti
-              width={40}
-              loadOptions={loadSiteOptions}
-              defaultOptions
-              value={(filters.siteId ?? []).map((id, index) => ({ label: filters.siteName?.[index] || id, value: id }))}
-              onChange={(v) => {
-                const siteIds = v.map((item: SelectableValue<string>) => item.value!);
-                const siteNames = v.map((item: SelectableValue<string>) => item.label!);
-                update({ siteId: siteIds, siteName: siteNames });
-              }}
-              isClearable
-              placeholder="Select a site"
-            />
-          </InlineField>
-          <Field label="Metrics">
-            <MultiSelect
-              options={siteHealthMetricOptions}
+          {sitePicker(
+            'Shows the selected site and the sites directly below it. With a metric of the site health summaries API, for example Issues, it shows all sites below, and Global shows all sites.'
+          )}
+          {textInput('Parent Site', 'parentSiteName', 'Filter by parent site name', 'Shows only the sites directly below this one.')}
+          <InlineField
+            label="Metrics"
+            labelWidth={LABEL_WIDTH}
+            tooltip="Each metric is a column. Without a selection, the table has all columns of the older site health API. Metrics marked with Summaries API switch the whole query to that API: one request per 20 sites instead of 50, at most 800 sites, and an error if it fails."
+          >
+            <ListPicker
+              label="Metrics"
+              options={SITE_HEALTH_METRICS}
               value={filters.metrics}
-              onChange={(v) => update({ metrics: v.map((item) => item.value!) })}
+              onChange={(metrics) => update({ metrics })}
+              placeholder="All metrics of the older API"
             />
-          </Field>
+          </InlineField>
         </>
       ) : (
         <>
-          <InlineField label="Site" labelWidth={14} tooltip="Includes all sites below the selected site. Global shows all issues.">
-            <AsyncSelect
-              isMulti
-              width={40}
-              loadOptions={loadSiteOptions}
-              defaultOptions
-              value={(filters.siteId ?? []).map((id, index) => ({ label: filters.siteName?.[index] || id, value: id }))}
-              onChange={(v) => {
-                const siteIds = v.map((item: SelectableValue<string>) => item.value!);
-                const siteNames = v.map((item: SelectableValue<string>) => item.label!);
-                update({ siteId: siteIds, siteName: siteNames });
-              }}
-              isClearable
-              placeholder="Select sites to filter"
-            />
-          </InlineField>
-          <InlineField label="Device ID" labelWidth={14}>
-            <Input
-              width={40}
-              value={filters.networkDeviceId ?? ''}
-              onChange={(e) => update({ networkDeviceId: e.currentTarget.value })}
-              placeholder="Enter device UUID"
-            />
-          </InlineField>
-          <InlineField label="Device IP" labelWidth={14}>
-            <Input
-              width={40}
-              value={filters.networkDeviceIpAddress ?? ''}
-              onChange={(e) => update({ networkDeviceIpAddress: e.currentTarget.value })}
-              placeholder="Enter device IP address"
-            />
-          </InlineField>
+          {sitePicker('Includes all sites below the selected site. Global shows all issues.')}
+          {textInput('Device ID', 'networkDeviceId', 'Enter device UUID', SEVERAL)}
+          {textInput('Device IP', 'networkDeviceIpAddress', 'Enter device IP address', SEVERAL)}
           {filters.deviceId && (
             <InlineField
               label="Old device"
-              labelWidth={14}
+              labelWidth={LABEL_WIDTH}
               tooltip="Saved by an older plugin version. It is neither a device UUID nor an IP address, so it does not filter. Use Device ID or Device IP instead."
             >
               <Input
@@ -270,29 +228,32 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               />
             </InlineField>
           )}
-          <InlineField label="MAC Address" labelWidth={14}>
-            <Input
-              width={40}
-              value={filters.macAddress ?? ''}
-              onChange={(e) => update({ macAddress: e.currentTarget.value })}
-              placeholder="Enter MAC address"
-            />
-          </InlineField>
-          <Field label="Priority">
-            <MultiSelect
+          {textInput('MAC Address', 'macAddress', 'Enter MAC address', SEVERAL)}
+          {textInput(
+            'Issue Type',
+            'issueName',
+            'e.g. switch_cpu_high',
+            `Internal name of the issue, as in the column Issue Type. ${SEVERAL}`
+          )}
+          <InlineField label="Priority" labelWidth={LABEL_WIDTH}>
+            <ListPicker
+              label="Priority"
               options={PRIORITY_OPTIONS}
               value={filters.priority}
-              onChange={(v) => update({ priority: v.map((item) => item.value!) })}
+              onChange={(priority) => update({ priority })}
+              placeholder="All priorities"
             />
-          </Field>
-          <Field label="Status">
-            <MultiSelect
+          </InlineField>
+          <InlineField label="Status" labelWidth={LABEL_WIDTH}>
+            <ListPicker
+              label="Status"
               options={STATUS_OPTIONS}
               value={filters.status}
-              onChange={(v) => update({ status: v.map((item) => item.value!) })}
+              onChange={(status) => update({ status })}
+              placeholder="All statuses"
             />
-          </Field>
-          <InlineField label="Limit" labelWidth={14}>
+          </InlineField>
+          <InlineField label="Limit" labelWidth={LABEL_WIDTH}>
             <Input
               width={20}
               type="number"
@@ -303,18 +264,20 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               placeholder={String(DEFAULT_ISSUE_LIMIT)}
             />
           </InlineField>
-          <Field label="AI-Driven" description="If enabled, only returns issues identified by the AI engine.">
-            <Switch
-              value={filters.aiDriven === true}
-              onChange={(e) => update({ aiDriven: e.currentTarget.checked })}
+          <InlineField label="AI-Driven" labelWidth={LABEL_WIDTH} tooltip="Issues that the AI engine of Catalyst Center found.">
+            <RadioButtonGroup
+              options={TRISTATE_OPTIONS}
+              value={toTristate(filters.aiDriven)}
+              onChange={(v) => update({ aiDriven: fromTristate(v) })}
             />
-          </Field>
-          <Field label="Global Issues Only" description="If enabled, only returns issues that impact multiple sites or devices.">
-            <Switch
-              value={!!filters.isGlobal}
-              onChange={(e) => update({ isGlobal: e.currentTarget.checked })}
+          </InlineField>
+          <InlineField label="Global Issues" labelWidth={LABEL_WIDTH} tooltip="Issues that affect several sites or devices.">
+            <RadioButtonGroup
+              options={TRISTATE_OPTIONS}
+              value={toTristate(filters.isGlobal)}
+              onChange={(v) => update({ isGlobal: fromTristate(v) })}
             />
-          </Field>
+          </InlineField>
         </>
       )}
     </div>
