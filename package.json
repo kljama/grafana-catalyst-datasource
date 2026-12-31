@@ -1,6 +1,6 @@
 {
   "name": "grafana-catalyst-datasource",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Grafana datasource plugin for querying Cisco Catalyst Center alerts via API.",
   "keywords": [
     "grafana",
