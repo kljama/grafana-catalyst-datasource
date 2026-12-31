@@ -51,7 +51,6 @@ type apiError struct {
 	msg    string // explanation by this plugin
 	cause  error
 	unsent bool // the server did not get this request
-	notAPI bool // the answer is something else than API data
 }
 
 // wasSent reports whether err comes from a request that reached the network.
@@ -391,7 +390,11 @@ func numericErrorCode(body []byte) string {
 //   - 403 and everything else: no retry. A new login does not add permissions.
 func (c *Client) get(ctx context.Context, api, endpoint string, params url.Values) (*response, error) {
 	if len(params) > 0 {
-		endpoint += "?" + params.Encode()
+		text := params.Encode()
+		if len(text) > maxParamBytes {
+			return nil, fmt.Errorf("the filters of the query are too long for one request (%d bytes, the maximum is %d); use fewer or shorter values", len(text), maxParamBytes)
+		}
+		endpoint += "?" + text
 	}
 	renewed, waited := false, false
 	for {

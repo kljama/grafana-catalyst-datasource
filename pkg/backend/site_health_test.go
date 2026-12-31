@@ -54,27 +54,23 @@ func TestSiteHealth_Source(t *testing.T) {
 		types []string // of the summaries request; nil: the older API is used
 	}{
 		{"all metrics", map[string]any{}, nil},
-		{"metric with the same meaning in both", map[string]any{"metrics": []string{"clientCount", "numberOfWiredClients", "siteType", "parentSiteName"}}, both},
-		{"any case", map[string]any{"metrics": []string{"NUMBEROFWIREDCLIENTS"}}, both},
+		{"metric that both have", map[string]any{"metrics": []string{"clientCount", "numberOfWiredClients", "siteType", "parentSiteName"}}, nil},
+		{"any case", map[string]any{"metrics": []string{"NUMBEROFWIREDCLIENTS"}}, nil},
 		{"new metric", map[string]any{"metrics": newMetric}, both},
+		{"new metric in any case, with others", map[string]any{"metrics": []string{"clientCount", "ISSUECOUNT", "somethingElse"}}, both},
 		{"health score", map[string]any{"metrics": oldMetric}, nil},
-		{"new and old", map[string]any{"metrics": []string{"issueCount", "networkHealthAverage"}}, nil},
 		{"unknown metric", map[string]any{"metrics": []string{"somethingElse"}}, nil},
 		{"type", map[string]any{"metrics": newMetric, "siteType": "BUILDING"}, []string{"building"}},
 		{"types", map[string]any{"metrics": newMetric, "siteType": []string{"Area", "floor"}}, []string{"area", "floor"}},
 		{"types as text", map[string]any{"metrics": newMetric, "siteType": "BUILDING, AREA"}, both},
 		{"all value", map[string]any{"metrics": newMetric, "siteType": []string{"*"}}, both},
 		{"floors, all metrics", map[string]any{"siteType": "floor"}, []string{"floor"}},
-		{"floors, health score", map[string]any{"siteType": "floor", "metrics": oldMetric}, []string{"floor"}},
-		{"total row", map[string]any{"metrics": newMetric, "siteName": []string{"All Sites"}}, nil},
+		{"floors, metric that both have", map[string]any{"siteType": "floor", "metrics": []string{"clientCount"}}, []string{"floor"}},
 	} {
 		f := newFakeCC(t)
 		dr := healthQuery(t, f, c.query)
 		if dr.Error != nil {
-			// The default data of the fake has no total row.
-			if c.name != "total row" {
-				t.Errorf("%s: %v", c.name, dr.Error)
-			}
+			t.Errorf("%s: %v", c.name, dr.Error)
 		}
 		reqs, old := f.Requests(epSiteHealthSummaries), f.Requests(epSiteHealthV1)
 		if (len(reqs) > 0) != (c.types != nil) || (len(old) > 0) != (c.types == nil) {
@@ -90,7 +86,7 @@ func TestSiteHealth_Source(t *testing.T) {
 	}
 }
 
-// Both APIs give the same rows for the same filter.
+// The rows of siteHealthSummaries for a site filter (ADR-0016).
 func TestSiteHealth_SiteFilter(t *testing.T) {
 	const missing = "99d370e2-dad1-41c2-9730-e08f62cb53a0"
 	all := []string{"", "/Graz", "/Graz/HQ", "/Wien", "/Wien/HQ"}
@@ -118,10 +114,13 @@ func TestSiteHealth_SiteFilter(t *testing.T) {
 		{"site and parent", map[string]any{"siteName": []string{"HQ"}, "parentSiteName": "Graz"}, []string{"/Graz/HQ"}},
 		{"deleted site", map[string]any{"siteId": []string{missing}}, nil},
 	} {
-		for source, metrics := range map[string][]string{"new": newMetric, "old": oldMetric} {
-			if source == "old" && c.name == "a part of a path" {
-				continue // its rows have no path
-			}
+		// The older API: rows of 1.5.0, see site_health_saved_test.go. "All" of a variable
+		// with the value * found nothing there.
+		sources := map[string][]string{"new": newMetric}
+		if c.name == "all value" {
+			sources["old"] = oldMetric
+		}
+		for source, metrics := range sources {
 			f := newFakeCC(t)
 			q := map[string]any{"metrics": metrics}
 			for k, v := range c.query {
@@ -188,29 +187,31 @@ func TestSiteHealth_Floors(t *testing.T) {
 	}
 }
 
-// Saved metric names keep their column and get the value of the new API.
+// Saved metric names keep their column with both APIs.
 func TestSiteHealth_SavedNamesKeepTheirColumns(t *testing.T) {
-	f := newFakeCC(t)
-	metrics := []string{"clientCount", "numberOfClients", "numberOfWiredClients", "totalNumberOfActiveWirelessClients", "healthyNetworkDevicePercentage",
+	saved := []string{"clientCount", "numberOfClients", "numberOfWiredClients", "totalNumberOfActiveWirelessClients", "healthyNetworkDevicePercentage",
 		"healthyClientsPercentage", "numberOfNetworkDevice", "wiredClientCount", "siteType", "parentSiteName", "siteHierarchy"}
-	dr := healthQuery(t, f, map[string]any{"metrics": metrics, "siteId": []string{fakeUUID(4)}})
-	if dr.Error != nil || frameRows(dr) != 1 {
-		t.Fatalf("%d rows, error %v", frameRows(dr), dr.Error)
-	}
-	if got, want := columnNames(dr), append([]string{"siteName", "siteId"}, metrics...); !slices.Equal(got, want) {
-		t.Errorf("columns %v, want %v", got, want)
-	}
-	for name, want := range map[string]any{
-		"siteName": "HQ", "clientCount": 120.0, "numberOfClients": 120.0, "numberOfWiredClients": 40.0, "totalNumberOfActiveWirelessClients": 80.0,
-		"healthyNetworkDevicePercentage": 83.0, "healthyClientsPercentage": 87.0, "numberOfNetworkDevice": 8.0, "wiredClientCount": 40.0,
-		"siteType": "building", "parentSiteName": "Wien", "siteHierarchy": "Global/Österreich/Wien/HQ",
-	} {
-		if got := fieldValues(t, dr, name)[0]; got != want {
-			t.Errorf("%s = %v, want %v", name, got, want)
+	for _, metrics := range [][]string{saved, append(slices.Clone(saved), "issueCount")} {
+		f := newFakeCC(t)
+		dr := healthQuery(t, f, map[string]any{"metrics": metrics, "siteId": []string{fakeUUID(4)}})
+		if dr.Error != nil || frameRows(dr) != 1 || (len(f.Requests(epSiteHealthSummaries)) > 0) != (len(metrics) > len(saved)) {
+			t.Fatalf("%d rows, error %v", frameRows(dr), dr.Error)
 		}
-	}
-	if dr.Frames[0].Meta != nil {
-		t.Errorf("notices %+v", dr.Frames[0].Meta.Notices)
+		if got, want := columnNames(dr), append([]string{"siteName", "siteId"}, metrics...); !slices.Equal(got, want) {
+			t.Errorf("columns %v, want %v", got, want)
+		}
+		for name, want := range map[string]any{
+			"siteName": "HQ", "clientCount": 120.0, "numberOfClients": 120.0, "numberOfWiredClients": 40.0, "totalNumberOfActiveWirelessClients": 80.0,
+			"healthyNetworkDevicePercentage": 83.0, "healthyClientsPercentage": 87.0, "numberOfNetworkDevice": 8.0, "wiredClientCount": 40.0,
+			"siteType": "building", "parentSiteName": "Wien", "siteHierarchy": "Global/Österreich/Wien/HQ",
+		} {
+			if got := fieldValues(t, dr, name)[0]; got != want {
+				t.Errorf("%s = %v, want %v", name, got, want)
+			}
+		}
+		if len(dr.Frames[0].Meta.Notices) > 0 {
+			t.Errorf("notices %+v", dr.Frames[0].Meta.Notices)
+		}
 	}
 }
 
@@ -236,8 +237,8 @@ func TestSiteHealth_MetricTable(t *testing.T) {
 	}
 }
 
-// A value that an API does not have is empty and has a notice. It is never replaced by
-// a similar value.
+// A name that no API has is an empty column with a notice. It is never replaced by a
+// similar value. Metrics that no single API has are an error (site_summaries_test.go).
 func TestSiteHealth_MissingMetricIsEmptyWithNotice(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -245,9 +246,8 @@ func TestSiteHealth_MissingMetricIsEmptyWithNotice(t *testing.T) {
 		empty, given string
 		notice       string
 	}{
-		{"old and new", map[string]any{"metrics": []string{"networkHealthAverage", "issueCount", "numberOfClients"}}, "issueCount", "numberOfClients", "site health API has no metric issueCount"},
-		{"floor", map[string]any{"siteType": "floor", "metrics": []string{"networkHealthAccess", "clientCount"}}, "networkHealthAccess", "clientCount", "site health summaries API has no metric networkHealthAccess"},
 		{"unknown", map[string]any{"metrics": []string{"healthScore", "wiredClientCount"}}, "healthScore", "wiredClientCount", "site health API has no metric healthScore"},
+		{"unknown and new", map[string]any{"metrics": []string{"healthScore", "issueCount"}}, "healthScore", "issueCount", "site health summaries API has no metric healthScore"},
 	} {
 		dr := healthQuery(t, newFakeCC(t), c.query)
 		if dr.Error != nil || frameRows(dr) == 0 {
@@ -259,13 +259,6 @@ func TestSiteHealth_MissingMetricIsEmptyWithNotice(t *testing.T) {
 		if empty == nil || given == nil || !empty.NilAt(0) || given.NilAt(0) || !frameHasNotice(dr, c.notice) {
 			t.Errorf("%s: columns %v, meta %+v", c.name, columnNames(dr), dr.Frames[0].Meta)
 		}
-	}
-	// An alias must not show the number of healthy clients as the number of clients.
-	f := newFakeCC(t)
-	f.LegacySiteHealth = []map[string]any{{"siteId": "a", "siteName": "A", "siteType": "area", "wiredGoodClients": 7.0, "numberOfWiredClients": nil, "networkHealthAverage": 1.0}}
-	dr := healthQuery(t, f, map[string]any{"metrics": []string{"numberOfWiredClients", "networkHealthAverage"}})
-	if v := dr.Frames[0].Fields[2]; dr.Error != nil || !v.NilAt(0) {
-		t.Errorf("numberOfWiredClients = %v, want empty", v.At(0))
 	}
 }
 
@@ -282,99 +275,6 @@ func TestSiteHealth_AllMetricsOfFloors(t *testing.T) {
 	}
 	if slices.Contains(names, "networkHealthAverage") {
 		t.Error("a column that the API cannot fill")
-	}
-}
-
-// The rows " All Sites" and " All Buildings" add up the others (lab sample
-// sitehealth-v1-200-*.json).
-func TestSiteHealth_TotalRows(t *testing.T) {
-	totals := []map[string]any{
-		{"siteName": " All Sites", "siteId": "", "siteType": "area", "numberOfNetworkDevice": 4.0, "networkHealthAverage": 100.0},
-		{"siteName": " All Buildings", "siteId": " All Buildings", "siteType": "building", "numberOfNetworkDevice": 4.0, "networkHealthAverage": 100.0},
-	}
-	f := newFakeCC(t)
-	real := map[string]any{"siteName": "All Sites", "siteId": fakeUUID(77), "siteType": "area", "networkHealthAverage": 50.0}
-	f.LegacySiteHealth = append(append(f.defaultLegacySiteHealth(), totals...), real)
-	for query, want := range map[string]int{
-		`{"queryType":"siteHealth"}`:                                  6, // 5 sites and the one that is really called so
-		`{"queryType":"siteHealth","siteId":["` + fakeUUID(1) + `"]}`: 6,
-		`{"queryType":"siteHealth","siteName":["All Buildings"]}`:     1,
-		`{"queryType":"siteHealth","siteName":["all sites"]}`:         2,
-		`{"queryType":"siteHealth","siteName":["Wien","All Sites"]}`:  4,
-	} {
-		dr := secQuery(context.Background(), NewDatasource(), f.pluginContext("u"), query)
-		if dr.Error != nil || frameRows(dr) != want {
-			t.Errorf("%s: %d rows, error %v; want %d", query, frameRows(dr), dr.Error, want)
-		}
-	}
-	// The sandbox: devices without a site are only in the totals.
-	f = newFakeCC(t)
-	f.LegacySiteHealth = totals
-	dr := healthQuery(t, f, map[string]any{})
-	if dr.Error != nil || frameRows(dr) != 0 || !frameHasNotice(dr, "only totals for all sites") {
-		t.Errorf("only totals: %d rows, error %v, %+v", frameRows(dr), dr.Error, dr.Frames)
-	}
-}
-
-// If the new API fails, saved panels go on with the older one, with a notice.
-func TestSiteHealth_Fallback(t *testing.T) {
-	const notice = "The older site health API is used instead"
-	for _, status := range []int{400, 401, 403, 404, 405, 500, 502, 503} {
-		f := newFakeCC(t)
-		f.SetStatus(epSiteHealthSummaries, status)
-		dr := healthQuery(t, f, map[string]any{"metrics": []string{"wiredClientCount", "siteHierarchy", "issueCount"}, "siteId": []string{fakeUUID(4)}})
-		if dr.Error != nil || frameRows(dr) != 1 || !frameHasNotice(dr, notice) || !frameHasNotice(dr, fmt.Sprint("returned ", status)) || !frameHasNotice(dr, "no metric issueCount") {
-			t.Errorf("%d: %d rows, error %v", status, frameRows(dr), dr.Error)
-			continue
-		}
-		if a, b := fieldValues(t, dr, "wiredClientCount")[0], fieldValues(t, dr, "siteHierarchy")[0]; a != 40.0 || b != "Global/Österreich/Wien/HQ" {
-			t.Errorf("%d: %v, %v", status, a, b)
-		}
-	}
-	f := newFakeCC(t)
-	f.SetHTML(epSiteHealthSummaries, true)
-	if dr := healthQuery(t, f, map[string]any{"metrics": newMetric}); dr.Error != nil || !frameHasNotice(dr, notice) {
-		t.Errorf("HTML: %v", dr.Error)
-	}
-
-	// A second attempt would only add load.
-	f = newFakeCC(t)
-	f.RateLimit(epSiteHealthSummaries, 5, "60")
-	if dr := healthQuery(t, f, map[string]any{"metrics": newMetric}); dr.Error == nil || len(f.Requests(epSiteHealthV1)) != 0 {
-		t.Errorf("429: error %v, %d old requests", dr.Error, len(f.Requests(epSiteHealthV1)))
-	}
-	// Floors are not in the older API.
-	f = newFakeCC(t)
-	f.SetStatus(epSiteHealthSummaries, 500)
-	if dr := healthQuery(t, f, map[string]any{"siteType": "floor"}); dr.Error == nil || len(f.Requests(epSiteHealthV1)) != 0 {
-		t.Errorf("floors: error %v", dr.Error)
-	}
-	if dr := healthQuery(t, f, map[string]any{"siteType": []string{"building", "floor"}}); dr.Error != nil || frameRows(dr) != 2 || !frameHasNotice(dr, "Floors are missing") {
-		t.Errorf("buildings and floors: %d rows, error %v", frameRows(dr), dr.Error)
-	}
-	// Both fail: both reasons.
-	f.SetStatus(epSiteHealthV1, 403)
-	dr := healthQuery(t, f, map[string]any{"metrics": newMetric})
-	if dr.Error == nil || dr.Status != backend.StatusBadGateway || !strings.Contains(dr.Error.Error(), "summaries API returned 500") || !strings.Contains(dr.Error.Error(), "site health API returned 403") {
-		t.Errorf("both fail: %v", dr.Error)
-	}
-}
-
-// A broken API is not asked again with every query. A 400 can depend on the query.
-func TestSiteHealth_FallbackIsRemembered(t *testing.T) {
-	for status, want := range map[int]int{404: 1, 500: 1, 400: 5} {
-		f := newFakeCC(t)
-		f.SetStatus(epSiteHealthSummaries, status)
-		ds := NewDatasource()
-		for range 5 {
-			dr := f.runQuery(t, ds, "u", map[string]any{"queryType": "siteHealth", "metrics": newMetric})
-			if dr.Error != nil || !frameHasNotice(dr, fmt.Sprint("returned ", status)) {
-				t.Errorf("%d: %v", status, dr.Error)
-			}
-		}
-		if n := len(f.Requests(epSiteHealthSummaries)); n != want {
-			t.Errorf("%d: %d requests, want %d", status, n, want)
-		}
 	}
 }
 

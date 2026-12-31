@@ -39,12 +39,12 @@ func TestUpstreamRequestsPerPanelRefresh(t *testing.T) {
 		{"issues API answers 403", func(f *fakeCC) { f.SetStatus(epIssues, 403) }, func(*fakeCC) map[string]any { return map[string]any{"limit": 25} }, 2, 1},
 		{"wrong password", func(f *fakeCC) { f.SetStatus(epToken, 401) }, func(*fakeCC) map[string]any { return map[string]any{"limit": 25} }, 1, 0},
 		{"site health, area and building", nil, func(*fakeCC) map[string]any { return map[string]any{"queryType": "siteHealth"} }, 3, 2},
-		{"site health, metrics of the new API", nil, func(*fakeCC) map[string]any {
-			return map[string]any{"queryType": "siteHealth", "metrics": []string{"clientCount"}}
-		}, 2, 1},
+		{"site health, metric of the new API", nil, func(*fakeCC) map[string]any {
+			return map[string]any{"queryType": "siteHealth", "metrics": []string{"issueCount"}}
+		}, 3, 1},
 		{"site health, new API answers 500", func(f *fakeCC) { f.SetStatus(epSiteHealthSummaries, 500) }, func(*fakeCC) map[string]any {
-			return map[string]any{"queryType": "siteHealth", "metrics": []string{"clientCount"}}
-		}, 4, 2},
+			return map[string]any{"queryType": "siteHealth", "metrics": []string{"issueCount"}}
+		}, 3, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

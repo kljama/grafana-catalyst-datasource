@@ -1,7 +1,7 @@
 {
   "name": "current-sitehealth-legacy-metrics",
   "source": "Saved by the current (pre-1.2.0) query editor",
-  "description": "Site-health query with metric names of the legacy site-health API. They keep their columns and get the values of siteHealthSummaries (ADR-0015).",
+  "description": "Site-health query with metric names of the legacy site-health API. That API answers them, as in 1.5.0 (ADR-0018).",
   "query": {
     "datasource": {
       "type": "grafana-catalyst-datasource",
@@ -24,7 +24,7 @@
   "expect": {
     "params": {
       "siteType": [
-        "building"
+        "BUILDING"
       ]
     },
     "metrics": [

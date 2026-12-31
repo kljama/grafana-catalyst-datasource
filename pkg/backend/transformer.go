@@ -34,6 +34,7 @@ var metricAliases = map[string][]string{
 		"wiredClientCount",
 		"connectedWiredClients",
 		"wiredClients",
+		"wiredGoodClients",
 	},
 	"numberOfWiredClients": {
 		"totalNumberOfConnectedWiredClients",
@@ -41,6 +42,7 @@ var metricAliases = map[string][]string{
 		"wiredClientCount",
 		"connectedWiredClients",
 		"wiredClients",
+		"wiredGoodClients",
 	},
 	"totalNumberOfActiveWirelessClients": {
 		"numberOfWirelessClients",
@@ -48,6 +50,7 @@ var metricAliases = map[string][]string{
 		"wirelessClientCount",
 		"activeWirelessClients",
 		"wirelessClients",
+		"wirelessGoodClients",
 	},
 	"numberOfWirelessClients": {
 		"totalNumberOfActiveWirelessClients",
@@ -55,6 +58,7 @@ var metricAliases = map[string][]string{
 		"wirelessClientCount",
 		"activeWirelessClients",
 		"wirelessClients",
+		"wirelessGoodClients",
 	},
 	"numberOfNetworkDevice": {
 		"networkDeviceCount",

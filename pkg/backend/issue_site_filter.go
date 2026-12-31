@@ -24,10 +24,18 @@ func (i *dsInstance) issueSiteFilter(ctx context.Context, siteIDs []string) (pat
 	if listErr != nil {
 		log.DefaultLogger.Debug("Site list is unavailable, filtering by the site IDs alone", "err", listErr)
 	}
+	return i.sitePatterns(siteIDs, listErr)
+}
 
+// sitePatterns is issueSiteFilter without a request. listErr says why there is no site
+// list.
+func (i *dsInstance) sitePatterns(siteIDs []string, listErr error) (patterns []string, notice string) {
+	if slices.Contains(siteIDs, allSitesValue) {
+		return nil, ""
+	}
 	unknown := 0
 	for _, id := range siteIDs {
-		site, err := i.sites.GetSiteByID(ctx, id)
+		site, err := i.sites.GetSiteByID(context.Background(), id)
 		pattern := id
 		switch {
 		case err == nil && strings.EqualFold(site.Type, "global"):

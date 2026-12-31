@@ -20,7 +20,7 @@ type dsInstance struct {
 	sites     *SiteTranslator
 	transport *http.Transport
 
-	summaries failureMemory // of the site health summaries API
+	summaries summaryState
 }
 
 // newInstance is called by the SDK's instance manager for a new or changed

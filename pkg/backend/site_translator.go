@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,25 @@ func (st *SiteTranslator) EnsureCache(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+// EnsureSoon is EnsureCache for queries that can do without the list. They wait at most
+// siteLookupTimeout, counted from the start of a running refresh: only the first queries
+// wait for a list that hangs.
+func (st *SiteTranslator) EnsureSoon(ctx context.Context) error {
+	st.mu.RLock()
+	start := st.refreshStart
+	st.mu.RUnlock()
+	wait := siteLookupTimeout
+	if !start.IsZero() {
+		wait -= time.Since(start)
+	}
+	if wait <= 0 && !st.loaded() {
+		return &apiError{api: apiSites, msg: "did not answer in time", unsent: true}
+	}
+	ctx, cancel := context.WithTimeout(ctx, max(wait, staleListWait))
+	defer cancel()
+	return st.EnsureCache(ctx)
 }
 
 // cached reports whether no request is needed: the list is fresh, or the last
@@ -234,6 +254,43 @@ func (st *SiteTranslator) search(name string) (byPath, byName []Site) {
 		}
 	}
 	return byPath, byName
+}
+
+// sitesNamed returns the sites with this full path or, if there is none, this name.
+func (st *SiteTranslator) sitesNamed(name string) []Site {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	byPath, byName := st.search(name)
+	if len(byPath) > 0 {
+		return byPath
+	}
+	return byName
+}
+
+// sitesWithPath returns the sites whose path is path or ends with these levels.
+func (st *SiteTranslator) sitesWithPath(path string) (out []Site) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	for _, s := range st.allSites {
+		if s.ID != "" && pathEndsWith(s.NameHierarchy, path) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// countSites counts the known sites of these types (area, building, floor) that are in
+// ids or below one of them. Without ids it counts all.
+func (st *SiteTranslator) countSites(types, ids []string) (n int) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	set := idSet(ids)
+	for id, s := range st.idToSite {
+		if slices.Contains(types, strings.ToLower(s.Type)) && (len(ids) == 0 || set[id] || st.below(s, set)) {
+			n++
+		}
+	}
+	return n
 }
 
 func isGlobal(s Site) bool { return strings.EqualFold(s.Type, "global") }

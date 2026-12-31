@@ -31,8 +31,17 @@ const (
 
 	maxErrorBytes         = 64 << 10 // error body that is searched for an errorCode
 	maxListPages          = 200      // site list and older site health
-	maxSummaryPages       = 500      // site health summaries: 10,000 sites
 	maxConcurrentRequests = 5        // per data source
+
+	// Site health summaries: 40 requests leave room for other panels below 50 requests
+	// per minute, and need 20 s at 0.5 s per answer (ADR-0018).
+	maxSummaryPages  = 40
+	maxSummaryRows   = maxSummaryPages * healthSummariesPageSize
+	summariesTimeout = time.Minute // all pages of one filter
+
+	// Bytes of the parameters of one request. The gateway of a real system answered 431
+	// at 7 KB; 125 device IDs need 6.8 KB.
+	maxParamBytes = 6900
 
 	requestTimeout   = 30 * time.Second // one HTTP request
 	queryTimeout     = 2 * time.Minute  // one query with all its pages
@@ -61,6 +70,9 @@ const (
 func (q *QueryModel) validate() error {
 	q.SiteID = uniqueStrings(q.SiteID)
 	q.SiteName = uniqueStrings(q.SiteName)
+	if len(q.SiteID) > 0 && len(q.SiteName) > maxSitesPerQuery {
+		q.SiteName = nil // labels of a selection that is larger than 1.5.0 allowed
+	}
 	q.Metrics = uniqueStrings(q.Metrics)
 	for _, l := range []struct {
 		name string

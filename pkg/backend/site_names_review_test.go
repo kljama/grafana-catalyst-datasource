@@ -55,13 +55,11 @@ func TestSiteNames_SiteHealthNoticeIsTrue(t *testing.T) {
 	}{
 		{`"siteName":["HQ"]`, "2 sites are named 'HQ' in this result", "", 2},
 		{`"siteName":["HQ"],"parentSiteName":"Graz"`, "", "", 1},
-		// A floor has the name too, but the name does not select floors only.
+		// A floor has the name too, but site health has no floors.
 		{`"siteName":["Wien"]`, "", "", 2}, // the area and its building
 		{`"siteName":["HQ"],"siteType":"AREA"`, empty, "", 0},
-		// The API of 1.6.0 has floors.
-		{`"siteName":["Floor 1"]`, "2 sites are named 'Floor 1' in this result", "", 2},
-		{`"siteName":["Floor 1"],"siteType":"AREA"`, empty, "", 0},
-		{`"siteName":["Global/Österreich/Wien/HQ/Floor 1"]`, "", "", 1},
+		{`"siteName":["Floor 1"]`, empty, "", 0},
+		{`"siteName":["Global/Österreich/Wien/HQ/Floor 1"]`, empty, "", 0},
 		{`"siteName":["No such site"]`, "", "site 'No such site' not found", 0},
 		// Two sites with this path: the path cannot help.
 		{`"siteName":["Global/Österreich/Graz/Lab"]`, "", "2 sites have this path; use the site ID", 0},

@@ -115,8 +115,12 @@ func TestSec_N5_MemoryOfAllSiteTypes(t *testing.T) {
 	url = pagedServer(t, 200, "siteId", `,"ffffffff":"v"`)
 	run("200 short columns, one site type", url, `{"queryType":"siteHealth","siteType":"AREA","metrics":`+string(metrics)+`}`)
 
-	// The site health summaries have smaller pages, but more of them.
+	// The site health summaries: at most 41 pages are read. The payloads fit just below
+	// and above the limits.
 	const floors = `{"queryType":"siteHealth","siteType":"floor"`
+	run("summaries, all columns, 40 pages", pagedServer(t, 40, "id", summaryFields("1.2345678901234567")), floors+`}`)
+	run("summaries, large rows, 40 pages", pagedServer(t, 40, "id", manyFields(190, str(100))), floors+`}`)
+	run("summaries, one text in 200 columns, 40 pages", pagedServer(t, 40, "id", `,"ffffffff":"`+strings.Repeat("v", 1000)+`"`), floors+`,"metrics":`+string(metrics)+`}`)
 	run("summaries, all columns, 500 pages", pagedServer(t, 500, "id", summaryFields("1.2345678901234567")), floors+`}`)
 	run("summaries, long texts", pagedServer(t, 60, "id", manyFields(190, str(200))), floors+`}`)
 	run("summaries, short texts", pagedServer(t, 450, "id", manyFields(60, str(1))), floors+`}`)
@@ -179,10 +183,13 @@ func TestLimits_LargestSupportedSystemFits(t *testing.T) {
 	}
 
 	summary := `,"siteType":"building","siteHierarchy":"` + name + `","siteHierarchyId":"/` + strings.Repeat(id+"/", 11) + `"` + summaryFields("100")
-	dr, size, peak = queryAndEncode(t, pagedServer(t, 500, "id", summary), `{"queryType":"siteHealth","siteType":["building","floor"]}`)
-	t.Logf("site health summaries: %d rows, %d KiB of JSON, peak heap %d MiB", frameRows(dr), size>>10, peak>>20)
-	if dr.Error != nil || frameRows(dr) != 10000 || peak > maxTestHeap {
-		t.Errorf("site health summaries: %d rows, peak heap %d MiB, error %v", frameRows(dr), peak>>20, dr.Error)
+	// The site health summaries allow 800 sites per query (ADR-0018). More is an error.
+	for pages, rows := range map[int]int{maxSummaryPages: maxSummaryRows, 500: 0} {
+		dr, size, peak = queryAndEncode(t, pagedServer(t, pages, "id", summary), `{"queryType":"siteHealth","siteType":["building","floor"]}`)
+		t.Logf("site health summaries, %d pages: %d rows, %d KiB of JSON, peak heap %d MiB", pages, frameRows(dr), size>>10, peak>>20)
+		if (dr.Error != nil) != (rows == 0) || frameRows(dr) != rows || peak > maxTestHeap {
+			t.Errorf("site health summaries, %d pages: %d rows, peak heap %d MiB, error %v", pages, frameRows(dr), peak>>20, dr.Error)
+		}
 	}
 
 	site := `,"name":"Building","parentId":"` + id + `","nameHierarchy":"` + name + `","type":"building","siteHierarchyId":"` + strings.Repeat(id+"/", 11) + `"`

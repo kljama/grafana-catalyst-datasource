@@ -94,10 +94,6 @@ func (i *dsInstance) query(ctx context.Context, q backend.DataQuery) backend.Dat
 	qm.QueryType = strings.TrimSpace(qm.QueryType)
 	qm.normalize()
 
-	if err := i.reduceSites(ctx, &qm); err != nil {
-		return errorResponse(err)
-	}
-
 	var frame *data.Frame
 	var err error
 	if qm.QueryType == "siteHealth" {
@@ -136,7 +132,7 @@ func frameSize(frame *data.Frame) int {
 }
 
 // reduceSites removes selected sites that are below other selected ones if there are too
-// many for one request, as with "All" of a variable. The result is the same.
+// many for one request, as with "All" of a variable. The request finds the same.
 func (i *dsInstance) reduceSites(ctx context.Context, qm *QueryModel) error {
 	n := len(qm.SiteID)
 	if n <= maxSitesPerQuery || slices.Contains(qm.SiteID, allSitesValue) {
@@ -154,6 +150,9 @@ func (i *dsInstance) reduceSites(ctx context.Context, qm *QueryModel) error {
 
 // queryIssues handles the assurance issues query type (the default).
 func (i *dsInstance) queryIssues(ctx context.Context, qm *QueryModel, refID string) (*data.Frame, error) {
+	if err := i.reduceSites(ctx, qm); err != nil {
+		return nil, err
+	}
 	// Site names without IDs come from variables and hand-written queries. A name that
 	// cannot be resolved must not drop the filter: the result would show all sites.
 	if len(qm.SiteID) == 0 {

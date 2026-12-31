@@ -22,9 +22,19 @@ func filterSiteHealthData(allSiteHealthData []map[string]any, qm QueryModel) []m
 		return allSiteHealthData
 	}
 
+	// A set: "All" of a variable can select 10,000 sites.
+	ids := idSet(uniqueStrings(qm.SiteID))
+	selected := func(row map[string]any) bool {
+		for _, key := range []string{"siteId", "parentSiteId"} {
+			if ids[strings.ToLower(strings.TrimSpace(getMapStr(row, key)))] {
+				return true
+			}
+		}
+		return siteMatchesQuery(row, nil, qm.SiteName)
+	}
 	var filteredData []map[string]any
 	for _, siteData := range allSiteHealthData {
-		if hasSiteFilter && !siteMatchesQuery(siteData, qm.SiteID, qm.SiteName) {
+		if hasSiteFilter && !selected(siteData) {
 			continue
 		}
 		if hasParentFilter {

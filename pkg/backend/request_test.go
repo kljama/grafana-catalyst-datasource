@@ -408,9 +408,12 @@ func TestConcurrentRequestsAreLimited(t *testing.T) {
 
 // Pages of a server that ignores the limit, and that never ends.
 func TestPagingIsBounded(t *testing.T) {
-	var n atomic.Int64
+	var n, summaries atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/siteHealthSummaries") {
+			summaries.Add(1)
+		}
 		items := make([]string, 600)
 		for i := range items {
 			items[i] = fmt.Sprintf(`{"id":"%d-%d","siteId":"%d-%d","name":"S","siteHierarchy":"S"}`, n.Load(), i, n.Load(), i)
@@ -425,7 +428,9 @@ func TestPagingIsBounded(t *testing.T) {
 	}
 	n.Store(0)
 	dr = secQuery(context.Background(), NewDatasource(), pc, `{"queryType":"siteHealth","metrics":["issueCount"]}`)
-	if n.Load() != maxSummaryPages || frameRows(dr) != maxSummaryPages*healthSummariesPageSize || !frameHasNotice(dr, "not complete") {
+	// The site list never ends either, until its limit. An incomplete result would be a
+	// wrong number for an alert rule, so it is an error.
+	if summaries.Load() != maxSummaryPages+1 || n.Load() > maxListPages+maxSummaryPages+1 || dr.Error == nil || !strings.Contains(dr.Error.Error(), "more than 800 sites") || len(dr.Frames) > 0 {
 		t.Errorf("site health summaries: %d requests, %d rows, error %v", n.Load(), frameRows(dr), dr.Error)
 	}
 	n.Store(0)

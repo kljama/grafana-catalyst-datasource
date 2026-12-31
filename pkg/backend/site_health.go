@@ -4,21 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
 
-	log "github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
 
-// Site health queries. siteHealthSummaries answers a query if it has all its metrics.
-// The older site-health API answers the others, and all queries while the new API fails
-// (ADR-0015). Both give the same rows for a site filter (ADR-0016).
+// Site health queries. The older site-health API answers every query that it can answer,
+// exactly as in 1.5.0. siteHealthSummaries answers a query only if it asks for something
+// that the older API does not have. A query never changes the API because of a failure
+// (ADR-0018).
 
 const (
 	typeArea     = "area"
@@ -26,365 +21,97 @@ const (
 	typeFloor    = "floor"
 )
 
-// siteSelection is the site filter of a site health query.
-type siteSelection struct {
-	// ids are the selected sites, each with all sites below it.
-	ids []string
-	// patterns are the siteHierarchyId values for ids.
-	patterns []string
-	// names are not in the site list. They are compared with the rows, so all rows
-	// are needed.
-	names []string
-	// floors are the selected sites that are floors, or can be: the site list does not
-	// know them. In lower case.
-	floors map[string]bool
-	all    bool // no filter
-}
-
 // querySiteHealth handles the query type 'siteHealth'.
 func (i *dsInstance) querySiteHealth(ctx context.Context, qm *QueryModel, refID string) (*data.Frame, error) {
-	if len(qm.SiteID) > 0 {
-		qm.SiteName = nil // labels of the picker
-	}
-	sel, unresolved, err := i.selectSites(ctx, qm)
+	summaries, err := needsSummaries(qm)
 	if err != nil {
 		return nil, err
 	}
-	types := qm.SiteType
-	if len(types) == 0 {
-		// Floors were not available before. Adding them would change every sum.
-		types = StringList{typeArea, typeBuilding}
-		if len(sel.floors) > 0 {
-			types = append(types, typeFloor)
-		}
+	api, path, read := apiSiteHealth, siteHealthPath, i.olderSiteHealth
+	if summaries {
+		api, path, read = apiHealthSummaries, healthSummariesPath, i.healthSummaries
 	}
-
-	var rows []map[string]any
-	api := apiHealthSummaries
-	if slices.Contains(types, typeFloor) && (len(qm.SiteType) > 0 || sel.knownFloors(i.sites)) || !needsOlderAPI(qm) {
-		rows, err = i.healthSummaries(ctx, qm, sel, types)
-		if canUseOlderAPI(err) {
-			var failed error = err
-			if slices.Equal(types, []string{typeFloor}) {
-				return nil, failed
-			}
-			api = apiSiteHealth
-			qm.notices = append(qm.notices, failed.Error()+". The older site health API is used instead.")
-			if slices.Contains(qm.SiteType, typeFloor) {
-				qm.notices = append(qm.notices, "Floors are missing: the older API does not have them.")
-			}
-			if rows, err = i.olderSiteHealth(ctx, qm, sel, types); err != nil {
-				return nil, fmt.Errorf("%w; %w", failed, err)
-			}
-		}
-	} else {
-		api = apiSiteHealth
-		rows, err = i.olderSiteHealth(ctx, qm, sel, types)
-	}
+	rows, err := read(ctx, qm)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkNames(qm, rows, unresolved); err != nil {
-		return nil, err
-	}
-	return healthFrame(rows, refID, qm, api)
-}
-
-// needsOlderAPI reports whether only the older API can answer the query as before: it
-// names a metric that the new one does not have, no metric at all (which means all of the
-// older API), or a total row.
-func needsOlderAPI(qm *QueryModel) bool {
-	return len(qm.Metrics) == 0 ||
-		slices.ContainsFunc(qm.Metrics, func(m string) bool { return !isSummaryMetric(m) }) ||
-		slices.ContainsFunc(qm.SiteName, isTotalName)
-}
-
-// canUseOlderAPI reports whether the new API answered, but not with data. Without an
-// answer, or after a 429, a second request would only add load.
-func canUseOlderAPI(err error) bool {
-	var ae *apiError
-	return errors.As(err, &ae) && ae.api == apiHealthSummaries && (ae.notAPI || ae.status >= 300 && ae.status != http.StatusTooManyRequests)
-}
-
-// ---- site filter ----
-
-// selectSites resolves the selected sites. unresolved are the names that need a look at
-// the rows, with the reason: a name that no row has is an error if the site list does not
-// have it either.
-func (i *dsInstance) selectSites(ctx context.Context, qm *QueryModel) (sel siteSelection, unresolved map[string]error, err error) {
-	unresolved = map[string]error{}
-	ids := slices.Clone([]string(qm.SiteID))
-	floorNames := []string{}
-	if len(ids) == 0 && len(qm.SiteName) > 0 {
-		listErr := i.sites.EnsureCache(ctx)
-		for _, name := range qm.SiteName {
-			_, idErr := i.sites.GetSiteID(ctx, name)
-			var ambiguous *ambiguousSiteError
-			if errors.As(idErr, &ambiguous) && ambiguous.isPath {
-				return sel, nil, idErr
-			}
-			if idErr != nil {
-				unresolved[name] = idErr
-			}
-			found := i.sites.sitesNamed(name)
-			if listErr != nil || i.sites.Incomplete() || len(found) == 0 {
-				sel.names = append(sel.names, name)
-				continue
-			}
-			onlyFloors := !slices.ContainsFunc(found, func(s Site) bool { return !strings.EqualFold(s.Type, typeFloor) })
-			for _, s := range found {
-				ids = append(ids, s.ID)
-				if onlyFloors {
-					floorNames = append(floorNames, s.ID)
-				}
-			}
-		}
-	}
-	if len(ids) == 0 && len(sel.names) == 0 {
-		sel.all = true
-		return sel, unresolved, nil
-	}
-
-	var notice string
-	sel.ids = ids
-	sel.patterns, notice = i.issueSiteFilter(ctx, ids)
-	if notice != "" {
-		qm.notices = append(qm.notices, notice)
-	}
-	if len(ids) > 0 && len(sel.patterns) == 0 { // Global or "*"
-		return siteSelection{all: true}, unresolved, nil
-	}
-	sel.floors = idSet(floorNames)
-	for _, id := range qm.SiteID {
-		if site, err := i.sites.GetSiteByID(ctx, id); err != nil || strings.EqualFold(site.Type, typeFloor) {
-			sel.floors[strings.ToLower(id)] = true
-		}
-	}
-	return sel, unresolved, nil
-}
-
-// sitesNamed returns the sites with this full path or, if there is none, this name.
-func (st *SiteTranslator) sitesNamed(name string) []Site {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
-	byPath, byName := st.search(name)
-	if len(byPath) > 0 {
-		return byPath
-	}
-	return byName
-}
-
-// knownFloors reports whether the site list says that a selected site is a floor.
-func (s siteSelection) knownFloors(sites *SiteTranslator) bool {
-	for id := range s.floors {
-		if site, err := sites.GetSiteByID(context.Background(), id); err == nil && strings.EqualFold(site.Type, typeFloor) {
-			return true
-		}
-	}
-	return false
-}
-
-// checkNames handles names that several sites or no site of the site list has. The rows
-// carry names themselves, so such a name is an error only if no row has it and the site
-// list does not have it either. A site without a row is "no data".
-func checkNames(qm *QueryModel, rows []map[string]any, unresolved map[string]error) error {
-	for _, name := range qm.SiteName {
-		err, missing := unresolved[name]
-		if !missing {
-			continue
-		}
-		var ambiguous *ambiguousSiteError
-		if !errors.As(err, &ambiguous) && !slices.ContainsFunc(rows, func(row map[string]any) bool { return rowMatchesName(row, name) }) {
-			return err
-		}
-		// Count the rows, not the site list: other filters can hide some of these sites.
-		n := 0
-		for _, row := range rows {
-			if rowHasSiteName(row, name) {
-				n++
-			}
-		}
-		if n > 1 {
-			qm.notices = append(qm.notices, fmt.Sprintf("%d sites are named '%s' in this result. Use the site ID to select one of them.", n, name))
-		}
-	}
-	return nil
-}
-
-// rowMatchesName reports whether the site of a row has this name or is below such a site.
-func rowMatchesName(row map[string]any, name string) bool {
-	return matchSiteNameOrHierarchy(getMapStr(row, "siteHierarchy"), name) || siteMatchesQuery(row, nil, []string{name})
-}
-
-// parentMatches applies the filter for the site directly above. A path in name can start
-// at any level.
-func parentMatches(row map[string]any, qm *QueryModel) bool {
-	id, name := strings.TrimSpace(qm.ParentSiteID), strings.TrimSpace(qm.ParentSiteName)
-	if id == "" && name == "" {
-		return true
-	}
-	if id != "" && strings.EqualFold(strings.TrimSpace(getMapStr(row, "parentSiteId")), id) {
-		return true
-	}
-	if path := getMapStr(row, "siteHierarchy"); name != "" && path != "" {
-		parent := "/" + path[:max(0, strings.LastIndex(path, "/"))]
-		return strings.HasSuffix(strings.ToLower(parent), strings.ToLower("/"+name))
-	}
-	return name != "" && matchSiteNameOrHierarchy(getMapStr(row, "parentSiteName"), name)
-}
-
-// ---- siteHealthSummaries ----
-
-// failureMemory remembers for a short time that an API does not work.
-type failureMemory struct {
-	mu    sync.Mutex
-	err   error
-	until time.Time
-}
-
-func (f *failureMemory) get() error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if time.Now().Before(f.until) {
-		return f.err
-	}
-	return nil
-}
-
-func (f *failureMemory) set(err error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.err, f.until = err, time.Now().Add(failureCacheTime)
-}
-
-// healthSummaries reads the rows of the new API.
-func (i *dsInstance) healthSummaries(ctx context.Context, qm *QueryModel, sel siteSelection, types []string) ([]map[string]any, error) {
-	if err := i.summaries.get(); err != nil {
-		return nil, err
-	}
-	filter, notice := i.summaryFilter(ctx, qm, sel, types, time.Now())
-	rows, incomplete, err := i.client.FetchHealthSummaries(ctx, filter)
+	frame, err := healthFrame(rows, refID, qm, api)
 	if err != nil {
-		// A 400 can depend on the query. The token source remembers a 401.
-		var ae *apiError
-		if errors.As(err, &ae) && canUseOlderAPI(err) && ae.status != http.StatusBadRequest && ae.status != http.StatusUnauthorized {
-			i.summaries.set(err)
-		}
 		return nil, err
 	}
-	if notice != "" {
-		qm.notices = append(qm.notices, notice)
+	if frame.Meta == nil {
+		frame.Meta = &data.FrameMeta{}
 	}
-	if incomplete {
-		qm.notices = append(qm.notices, "The list of sites is not complete.")
-	}
-	var selected map[string]bool
-	if len(sel.names) > 0 && len(sel.ids) > 0 {
-		selected = i.sites.WithSitesBelow(sel.ids)
-	}
-	return slices.DeleteFunc(rows, func(row map[string]any) bool {
-		id := strings.ToLower(getMapStr(row, "siteId"))
-		// Without a site type, only the selected floors are shown.
-		if len(qm.SiteType) == 0 && strings.EqualFold(getMapStr(row, "siteType"), typeFloor) && !sel.floors[id] {
-			return true
-		}
-		if len(sel.names) > 0 && !selected[id] && !slices.ContainsFunc(sel.names, func(name string) bool { return rowMatchesName(row, name) }) {
-			return true
-		}
-		return !parentMatches(row, qm)
-	}), nil
+	frame.Meta.ExecutedQueryString = "Catalyst Center " + api + ", " + path // in the query inspector
+	return frame, nil
 }
 
-// summaryFilter builds the parameters of a siteHealthSummaries request.
-func (i *dsInstance) summaryFilter(ctx context.Context, qm *QueryModel, sel siteSelection, types []string, now time.Time) (p url.Values, notice string) {
-	p = url.Values{"siteType": slices.Clone(types), "sortBy": {"siteHierarchy"}, "order": {"asc"}}
-	switch {
-	case len(sel.names) > 0: // the rows are compared with the names
-	case !sel.all:
-		p["siteHierarchyId"] = sel.patterns
-	default:
-		if patterns := i.parentPatterns(ctx, qm); len(patterns) > 0 {
-			p["siteHierarchyId"] = patterns
+// needsSummaries reports whether the query needs siteHealthSummaries: for a metric that
+// the older API does not have, or for floors, of which it has none. If no API has all
+// that the query asks for, the query is an error: an empty column would silence an alert
+// rule.
+func needsSummaries(qm *QueryModel) (bool, error) {
+	var reason, older string
+	if slices.Contains(qm.SiteType, typeFloor) {
+		reason = "the site type floor"
+	}
+	for _, m := range qm.Metrics {
+		switch inNew, inOld := isSummaryMetric(m), isSiteHealthMetric(m); {
+		case inNew && !inOld && reason == "":
+			reason = "the metric " + m
+		case inOld && !inNew && older == "":
+			older = "the metric " + m
 		}
 	}
-
-	// Without an end, the API returns the latest data. For an end that is too recent it
-	// returns an error.
-	from, to := qm.TimeRange.From, qm.TimeRange.To
-	if shouldIncludeSiteHealthTimestamp(to.UnixMilli()) {
-		p.Set("endTime", strconv.FormatInt(to.UnixMilli(), 10))
-	} else {
-		to = now
+	if reason == "" {
+		return false, nil
 	}
-	// The start matters for the issue counts only.
-	if to.Sub(from) > maxIssueRange {
-		from = to.Add(-maxIssueRange)
-		if len(qm.Metrics) == 0 || slices.ContainsFunc(qm.Metrics, func(m string) bool { return strings.HasSuffix(strings.ToLower(m), "issuecount") }) {
-			notice = "The issue counts cover only the last 180 days of the time range, the maximum of the API."
-		}
+	if len(qm.SiteID) == 0 && slices.ContainsFunc(qm.SiteName, isTotalName) {
+		older = "the site " + qm.SiteName[slices.IndexFunc(qm.SiteName, isTotalName)]
 	}
-	if from.UnixMilli() > 0 {
-		p.Set("startTime", strconv.FormatInt(from.UnixMilli(), 10))
+	if older != "" {
+		return false, fmt.Errorf("no API of Catalyst Center has both %s (%s) and %s (%s); use two queries and join them by siteId", reason, apiHealthSummaries, older, apiSiteHealth)
 	}
-	return p, notice
+	return true, nil
 }
-
-// parentPatterns restricts a request to the sites below the parent of the query. The rows
-// are checked again, so it is enough if nothing is missing.
-func (i *dsInstance) parentPatterns(ctx context.Context, qm *QueryModel) []string {
-	id, name := strings.TrimSpace(qm.ParentSiteID), strings.TrimSpace(qm.ParentSiteName)
-	var ids []string
-	if id != "" {
-		if !uuidPattern.MatchString(id) {
-			return nil
-		}
-		ids = append(ids, id)
-	}
-	if name != "" {
-		if err := i.sites.EnsureCache(ctx); err != nil || i.sites.Incomplete() {
-			return nil
-		}
-		found := i.sites.sitesNamed(name)
-		if len(found) == 0 || len(found) > maxSitesPerQuery {
-			return nil
-		}
-		for _, s := range found {
-			ids = append(ids, s.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	patterns, _ := i.issueSiteFilter(ctx, ids)
-	return patterns
-}
-
-// ---- site-health ----
 
 // isTotalName reports whether name is that of a row that adds up all sites of a type.
+// Only the older API has such rows.
 func isTotalName(name string) bool {
 	name = strings.TrimSpace(name)
 	return strings.EqualFold(name, "All Sites") || strings.EqualFold(name, "All Buildings")
 }
 
-// isTotalRow: the ID of a total is empty or repeats the name. A real site has a UUID.
-func isTotalRow(row map[string]any) bool {
-	name, id := getMapStr(row, "siteName"), strings.TrimSpace(getMapStr(row, "siteId"))
-	return isTotalName(name) && (id == "" || id == strings.TrimSpace(name))
-}
+// ---- site-health ----
 
-// olderSiteHealth reads the rows of the older API. It has areas and buildings only, one
-// type per request, and no filter for sites.
-func (i *dsInstance) olderSiteHealth(ctx context.Context, qm *QueryModel, sel siteSelection, types []string) ([]map[string]any, error) {
+// olderSiteHealth reads the rows of the older API. It has areas and buildings, one type
+// per request, and no filter for sites. The requests, rows and values are those of 1.5.0:
+// site_health_saved_test.go compares them.
+func (i *dsInstance) olderSiteHealth(ctx context.Context, qm *QueryModel) ([]map[string]any, error) {
+	if slices.Contains(qm.SiteID, allSitesValue) {
+		qm.SiteID, qm.SiteName = nil, nil
+	}
+	unresolved := map[string]error{}
+	if len(qm.SiteID) == 0 {
+		for _, name := range qm.SiteName {
+			id, err := i.sites.GetSiteID(ctx, name)
+			if err != nil {
+				unresolved[name] = err
+				continue
+			}
+			qm.SiteID = append(qm.SiteID, id)
+		}
+	}
+
+	types := qm.SiteType
+	if len(types) == 0 {
+		types = StringList{typeArea, typeBuilding}
+	}
 	var all []map[string]any
 	var firstErr error
-	requests, failed, used := 0, 0, 0
+	failed, used := 0, 0
 	seen := make(map[string]struct{})
 	for _, siteType := range types {
-		if siteType == typeFloor {
-			continue
-		}
-		requests++
 		q := *qm
 		siteType = strings.ToUpper(siteType)
 		q.SiteType = StringList{siteType}
@@ -410,60 +137,101 @@ func (i *dsInstance) olderSiteHealth(ctx context.Context, qm *QueryModel, sel si
 			all = append(all, item)
 		}
 	}
-	if requests > 0 && failed == requests {
+	if failed == len(types) {
 		return nil, firstErr
 	}
 
-	var selected map[string]bool
-	if len(sel.ids) > 0 {
-		selected = i.sites.WithSitesBelow(sel.ids)
-		if !i.sites.loaded() {
-			qm.notices = append(qm.notices, "The site list is unavailable, so only the sites directly below a selected site are included.")
+	shown := filterSiteHealthData(all, *qm)
+	if len(shown) == 0 && len(all) > 0 && strings.Contains(qm.ParentSiteName, "/") {
+		var err error
+		if shown, err = i.filterByParentPath(ctx, all, qm); err != nil {
+			return nil, err
 		}
 	}
-	totals := 0
-	rows := slices.DeleteFunc(all, func(row map[string]any) bool {
-		// A total counts everything a second time. It is shown only if the query names it.
-		if isTotalRow(row) {
-			totals++
-			return !slices.ContainsFunc(qm.SiteName, func(name string) bool {
-				return strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(getMapStr(row, "siteName")))
-			})
-		}
-		if !sel.all {
-			id, parent := strings.ToLower(strings.TrimSpace(getMapStr(row, "siteId"))), strings.ToLower(strings.TrimSpace(getMapStr(row, "parentSiteId")))
-			if !selected[id] && !selected[parent] && !siteMatchesQuery(row, nil, sel.names) {
-				return true
-			}
-		}
-		return !parentMatches(row, qm)
-	})
-	if totals > 0 && totals == len(all) && len(rows) == 0 {
-		qm.notices = append(qm.notices, "Catalyst Center has only totals for all sites. Its devices are probably not assigned to a site.")
+	matches := func(row map[string]any, name string) bool { return siteMatchesQuery(row, nil, []string{name}) }
+	if err := checkNames(qm, all, shown, unresolved, matches); err != nil {
+		return nil, err
+	}
+	if len(shown) == 0 && len(all) > 0 && len(qm.SiteID) > 0 {
+		qm.notices = append(qm.notices, "With these metrics, a selected site shows itself and the sites directly below it, areas and buildings only. A metric of the site health summaries API, for example issueCount, shows all sites below it.")
 	}
 	if slices.ContainsFunc(qm.Metrics, func(m string) bool { return strings.EqualFold(m, "siteHierarchy") }) {
-		i.addPaths(ctx, rows)
+		if err := i.addPaths(ctx, shown); err != nil {
+			return nil, err
+		}
 	}
-	return rows, nil
+	return shown, nil
 }
 
-// addPaths adds the full path from the site list to rows of the older API.
-func (i *dsInstance) addPaths(ctx context.Context, rows []map[string]any) {
+// filterByParentPath filters by a parent site that is given as a path. The rows have the
+// name of the parent only, so the site list is needed. 1.5.0 found nothing.
+func (i *dsInstance) filterByParentPath(ctx context.Context, all []map[string]any, qm *QueryModel) ([]map[string]any, error) {
 	if err := i.sites.EnsureCache(ctx); err != nil {
-		log.DefaultLogger.Debug("Site list is unavailable, no paths for site health", "err", err)
-		return
+		return nil, fmt.Errorf("the parent site could not be looked up: %w", err)
+	}
+	var out []map[string]any
+	q := *qm
+	q.ParentSiteName = ""
+	for _, parent := range i.sites.sitesWithPath(strings.TrimSpace(qm.ParentSiteName)) {
+		q.ParentSiteID = parent.ID
+		out = append(out, filterSiteHealthData(all, q)...)
+	}
+	return out, nil
+}
+
+// addPaths adds the full path from the site list to rows of the older API. A total has
+// none. Without the list the query is an error, because the column would be empty.
+func (i *dsInstance) addPaths(ctx context.Context, rows []map[string]any) error {
+	missing := slices.ContainsFunc(rows, func(row map[string]any) bool {
+		return getMapStr(row, "siteHierarchy") == "" && !isTotalName(getMapStr(row, "siteName"))
+	})
+	if !missing {
+		return nil
+	}
+	if err := i.sites.EnsureSoon(ctx); err != nil {
+		return fmt.Errorf("the column siteHierarchy needs the site list: %w", err)
 	}
 	for _, row := range rows {
-		if site, err := i.sites.GetSiteByID(ctx, strings.TrimSpace(getMapStr(row, "siteId"))); err == nil && site.NameHierarchy != "" {
+		site, err := i.sites.GetSiteByID(ctx, strings.TrimSpace(getMapStr(row, "siteId")))
+		if err == nil && site.NameHierarchy != "" && getMapStr(row, "siteHierarchy") == "" {
 			row["siteHierarchy"] = site.NameHierarchy
 		}
 	}
+	return nil
+}
+
+// checkNames handles names that several sites or no site of the site list has. The rows
+// carry names themselves, so such a name is an error only if no row has it and the site
+// list does not have it either. A site without a row is "no data".
+func checkNames(qm *QueryModel, all, shown []map[string]any, unresolved map[string]error, matches func(map[string]any, string) bool) error {
+	for _, name := range qm.SiteName {
+		err, missing := unresolved[name]
+		if !missing {
+			continue
+		}
+		var ambiguous *ambiguousSiteError
+		known := errors.As(err, &ambiguous) && !ambiguous.isPath
+		if !known && !slices.ContainsFunc(all, func(row map[string]any) bool { return matches(row, name) }) {
+			return err
+		}
+		// Count the rows, not the site list: other filters can hide some of these sites.
+		n := 0
+		for _, row := range shown {
+			if rowHasSiteName(row, name) {
+				n++
+			}
+		}
+		if n > 1 {
+			qm.notices = append(qm.notices, fmt.Sprintf("%d sites are named '%s' in this result. Use the site ID to select one of them.", n, name))
+		}
+	}
+	return nil
 }
 
 // ---- frame ----
 
-// healthFrame builds the result. Columns have the names of the query. A metric that the
-// API does not have stays empty, with a notice: no other value takes its place.
+// healthFrame builds the result. Columns have the names of the query. A name that no API
+// has stays an empty column, with a notice: no other value takes its place.
 func healthFrame(rows []map[string]any, refID string, qm *QueryModel, api string) (*data.Frame, error) {
 	fieldOf, metrics := toHealthField, []string(qm.Metrics)
 	if api == apiHealthSummaries {
