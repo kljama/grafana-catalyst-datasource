@@ -157,13 +157,9 @@ func buildAssuranceParamsFromQuery(q QueryModel, startTime, endTime int64, pageS
 	if q.MACAddress != "" {
 		p.Set("macAddress", q.MACAddress)
 	}
-	// Send all site IDs as repeated keys, per API spec.
-	if len(q.SiteID) > 0 {
-		for _, id := range q.SiteID {
-			if id != "" {
-				p.Add("siteId", id)
-			}
-		}
+	// Repeated keys mean "or". siteId would match the issue's own site only.
+	for _, id := range q.siteHierarchyIDs {
+		p.Add("siteHierarchyId", id)
 	}
 	if q.IssueName != "" {
 		// The 'IssueName' from the UI corresponds to the 'name' of the issue in the API

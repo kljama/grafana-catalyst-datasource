@@ -124,6 +124,10 @@ type QueryModel struct {
 	DeviceID    string `json:"deviceId,omitempty"`
 	Severity    string `json:"severity,omitempty"`
 
+	// siteHierarchyIDs is the site filter of an issues query, made from SiteID (see
+	// issueSiteFilter).
+	siteHierarchyIDs []string
+
 	// notices are user-facing messages produced by normalize(); QueryData adds
 	// them to the result frames.
 	notices []string

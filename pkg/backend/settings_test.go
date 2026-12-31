@@ -72,6 +72,7 @@ func TestEndpointURLs(t *testing.T) {
 	for base, want := range map[string]string{
 		"https://h":                             "https://h/dna/intent/api/v1/site-health",
 		"https://h?x=1#y":                       "https://h/dna/intent/api/v1/site-health",
+		"https://h/p?x=1#y":                     "https://h/p/dna/intent/api/v1/site-health",
 		"https://h/p/dna/intent?":               "https://h/p/dna/intent/api/v1/site-health",
 		"https://gw/proxy/dnac/dna/data/api/v1": "https://gw/proxy/dnac/dna/intent/api/v1/site-health",
 	} {

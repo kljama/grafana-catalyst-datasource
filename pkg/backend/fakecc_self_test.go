@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -125,7 +126,8 @@ func TestFakeCC_IssueFilters(t *testing.T) {
 		q    url.Values
 		want int
 	}{
-		{"site and descendants by hierarchy prefix", url.Values{"siteHierarchyId": {f.siteHierarchyID(wien) + "*"}}, 2},
+		{"site and descendants by site ID", url.Values{"siteHierarchyId": {"*" + wien.ID + "*"}}, 2},
+		{"hierarchy prefix without the leading slash", url.Values{"siteHierarchyId": {f.siteHierarchyID(wien) + "*"}}, 0},
 		{"exact siteId does not include children", url.Values{"siteId": {wien.ID}}, 0},
 		{"repeated siteId is OR", url.Values{"siteId": {f.site("Global/Österreich/Wien/HQ").ID, f.site("Global/Österreich/Graz").ID}}, 2},
 		{"priority", url.Values{"priority": {"P2"}}, 2},
@@ -133,11 +135,22 @@ func TestFakeCC_IssueFilters(t *testing.T) {
 		{"device by entityId", url.Values{"networkDeviceId": {fakeUUID(101)}}, 1},
 		{"mac by entityId", url.Values{"macAddress": {"68:CA:E4:79:3F:20"}}, 1},
 		{"global only", url.Values{"isGlobal": {"true"}}, 1},
+		{"not global", url.Values{"isGlobal": {"false"}}, 3},
+		{"not AI-driven", url.Values{"aiDriven": {"false"}}, 4},
 	}
 	for _, c := range cases {
 		_, _, body := fakeGet(t, f, http.MethodGet, "/dna/data/api/v1/assuranceIssues", tok, c.q)
 		if got := fakeResponseLen(body); got != c.want {
 			t.Errorf("%s: want %d issues, got %d", c.name, c.want, got)
+		}
+	}
+
+	// The fixtures must have values that the filters of the API accept.
+	for _, is := range f.Issues {
+		for field, allowed := range fakeIssueEnums {
+			if v := fakeString(is, field); !slices.Contains(allowed, v) {
+				t.Errorf("issue %v: %s = %q is not in the specification", is["issueId"], field, v)
+			}
 		}
 	}
 

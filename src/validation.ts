@@ -2,7 +2,7 @@
 // Provides validation functions to ensure proper configuration before API calls
 
 import { ConfigurationError } from './errors';
-import type { CatalystJsonData, CatalystQuery } from './types';
+import { MAX_ISSUE_LIMIT, type CatalystJsonData, type CatalystQuery } from './types';
 
 /** The text as a browser parses it: without tabs, line breaks and leading control characters. */
 function asParsed(raw: string): string {
@@ -83,8 +83,8 @@ export function validateQuery(query: CatalystQuery): { valid: boolean; errors: s
     if (query.limit < 1) {
       errors.push('Limit must be greater than 0');
     }
-    if (query.limit > 1000) {
-      errors.push('Limit must be less than or equal to 1000');
+    if (query.limit > MAX_ISSUE_LIMIT) {
+      errors.push(`Limit must be less than or equal to ${MAX_ISSUE_LIMIT}`);
     }
   }
 

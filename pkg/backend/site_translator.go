@@ -24,14 +24,14 @@ type SiteTranslator struct {
 	// cacheTTL defines how long the cache is considered valid.
 	cacheTTL time.Duration
 
-	mu          sync.RWMutex
-	idToSite    map[string]Site
-	nameToID    map[string]string
-	allSites    []Site
-	incomplete  bool      // the list was cut by a limit
-	lastRefresh time.Time // zero: never loaded
-	failure     error
-	failedUntil time.Time
+	mu           sync.RWMutex
+	idToSite     map[string]Site // key: ID in lower case
+	allSites     []Site
+	incomplete   bool      // the list was cut by a limit
+	lastRefresh  time.Time // zero: never loaded
+	refreshStart time.Time // zero: no refresh is running
+	failure      error
+	failedUntil  time.Time
 }
 
 // NewSiteTranslator creates a new translator instance.
@@ -41,10 +41,19 @@ func NewSiteTranslator(client *Client) *SiteTranslator {
 
 // EnsureCache ensures that the site cache is populated and not stale.
 // If the cache is empty or has expired, it triggers a refresh. An old list is
-// used if the refresh fails.
+// used if the refresh fails or takes longer than staleListWait. The refresh then
+// goes on in the background, and callers that come later do not wait for it.
 func (st *SiteTranslator) EnsureCache(ctx context.Context) error {
 	if done, err := st.cached(); done {
 		return err
+	}
+	if wait, usable := st.staleWait(); usable {
+		if wait <= 0 {
+			return nil
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
 	}
 	err := shared(ctx, apiSites, &st.refresh, "sites", siteListTimeout, st.load)
 	if err != nil && st.loaded() {
@@ -71,6 +80,26 @@ func (st *SiteTranslator) cached() (bool, error) {
 	return false, nil
 }
 
+// staleWait returns how long a caller waits for the running or next refresh if there
+// is an old list. usable is false without a list.
+func (st *SiteTranslator) staleWait() (wait time.Duration, usable bool) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	if st.lastRefresh.IsZero() {
+		return 0, false
+	}
+	if st.refreshStart.IsZero() {
+		return staleListWait, true
+	}
+	return staleListWait - time.Since(st.refreshStart), true
+}
+
+func (st *SiteTranslator) setRefreshStart(t time.Time) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.refreshStart = t
+}
+
 func (st *SiteTranslator) loaded() bool {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
@@ -83,6 +112,8 @@ func (st *SiteTranslator) load(ctx context.Context) error {
 	if done, err := st.cached(); done {
 		return err
 	}
+	st.setRefreshStart(time.Now())
+	defer st.setRefreshStart(time.Time{})
 	sites, incomplete, err := st.client.fetchSites(ctx)
 	if err != nil {
 		// Remember only answers of the site list API. The token source remembers
@@ -97,18 +128,15 @@ func (st *SiteTranslator) load(ctx context.Context) error {
 	}
 
 	idToSite := make(map[string]Site, len(sites))
-	nameToID := make(map[string]string, len(sites))
 	for _, site := range sites {
-		if site.ID != "" && site.Name != "" {
-			idToSite[site.ID] = site
-			// Use lowercase for the name-to-ID map for case-insensitive lookups
-			nameToID[strings.ToLower(site.Name)] = site.ID
+		if site.ID != "" {
+			idToSite[strings.ToLower(site.ID)] = site
 		}
 	}
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.idToSite, st.nameToID, st.allSites, st.incomplete = idToSite, nameToID, sites, incomplete
+	st.idToSite, st.allSites, st.incomplete = idToSite, sites, incomplete
 	st.lastRefresh = time.Now()
 	st.failure, st.failedUntil = nil, time.Time{}
 	log.DefaultLogger.Debug("Site list loaded", "sites", len(sites), "incomplete", incomplete)
@@ -126,7 +154,7 @@ func (st *SiteTranslator) Incomplete() bool {
 func (st *SiteTranslator) GetSiteByID(ctx context.Context, id string) (Site, error) {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	if site, ok := st.idToSite[id]; ok {
+	if site, ok := st.idToSite[strings.ToLower(id)]; ok {
 		return site, nil
 	}
 	return Site{}, fmt.Errorf("site with ID '%s' not found in cache", id)
@@ -141,15 +169,62 @@ func (st *SiteTranslator) GetSiteName(ctx context.Context, id string) (string, e
 	return site.Name, nil
 }
 
-// GetSiteID resolves a site name to its ID using the cache (case-insensitive).
+// ambiguousSiteError: several sites have the name, or may have it because the site
+// list is not complete (sites is 1 then). The text does not list them, because their
+// paths are text of Catalyst Center (ADR-0008).
+type ambiguousSiteError struct {
+	name   string
+	sites  int
+	isPath bool // name is the full path of all these sites
+}
+
+func (e *ambiguousSiteError) Error() string {
+	const advice = "use the full path, for example Global/Area/Building, or the site ID"
+	switch {
+	case e.isPath:
+		return fmt.Sprintf("site '%s' is ambiguous: %d sites have this path; use the site ID", e.name, e.sites)
+	case e.sites == 1:
+		return fmt.Sprintf("site '%s' may be ambiguous: the site list is not complete, so other sites can have this name; %s", e.name, advice)
+	}
+	return fmt.Sprintf("site '%s' is ambiguous: %d sites have this name; %s", e.name, e.sites, advice)
+}
+
+// GetSiteID resolves the name of a site or its full path (nameHierarchy) to the ID.
+// The case does not matter. A name that several sites have is an error (ADR-0013).
+// If the list is not complete, only the full path is sure to mean one site.
+//
+// Names are rare in queries, so a search is enough: an index would need the memory
+// of all paths a second time.
 func (st *SiteTranslator) GetSiteID(ctx context.Context, name string) (string, error) {
 	if err := st.EnsureCache(ctx); err != nil {
 		return "", fmt.Errorf("site '%s' could not be looked up: %w", name, err)
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	if id, ok := st.nameToID[strings.ToLower(name)]; ok {
-		return id, nil
+	var byPath, byName []string
+	for i := range st.allSites {
+		s := &st.allSites[i]
+		switch {
+		case s.ID == "" || name == "":
+		// Global can have no nameHierarchy: its name is its path.
+		case strings.EqualFold(s.NameHierarchy, name),
+			s.NameHierarchy == "" && strings.EqualFold(s.Type, "global") && strings.EqualFold(s.Name, name):
+			byPath = append(byPath, s.ID)
+		case strings.EqualFold(s.Name, name):
+			byName = append(byName, s.ID)
+		}
+	}
+	switch {
+	case len(byPath) == 1:
+		return byPath[0], nil
+	case len(byPath) > 1:
+		return "", &ambiguousSiteError{name: name, sites: len(byPath), isPath: true}
+	case len(byName) == 1 && !st.incomplete:
+		return byName[0], nil
+	case len(byName) > 0:
+		return "", &ambiguousSiteError{name: name, sites: len(byName)}
+	case st.incomplete:
+		return "", fmt.Errorf("site '%s' not found; the site list is not complete", name)
 	}
 	return "", fmt.Errorf("site '%s' not found", name)
 }

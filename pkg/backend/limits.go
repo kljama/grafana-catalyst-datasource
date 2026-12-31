@@ -37,6 +37,14 @@ const (
 	failureCacheTime = 30 * time.Second // failed login, rejected token, failed site list
 	maxRetryAfter    = 10 * time.Second // longest wait after a 429
 
+	// An issues query with site IDs waits this long for the site list. The filter
+	// works without it (ADR-0011).
+	siteLookupTimeout = 5 * time.Second
+
+	// Every request that needs the site list waits this long for the refresh of an
+	// expired list, counted from its start. Then it uses the old list.
+	staleListWait = 500 * time.Millisecond
+
 	healthLoginInterval = 10 * time.Second // time between two logins of the health check
 
 	maxLogExcerpt = 200 // characters of an upstream body in the DEBUG log
@@ -74,8 +82,20 @@ func (q *QueryModel) validate() error {
 			return errors.New("a filter value of the query is too long")
 		}
 	}
+	// A site ID goes into a filter with wildcards (ADR-0011), so "**" would select all
+	// sites. "*" is the only wildcard of the API specification.
+	for _, id := range q.SiteID {
+		if id != allSitesValue && strings.Contains(id, "*") {
+			return errSiteWildcard
+		}
+	}
 	return nil
 }
+
+// allSitesValue is the usual "All" value of a dashboard variable.
+const allSitesValue = "*"
+
+var errSiteWildcard = errors.New("a site ID of the query contains the wildcard *; use complete site IDs, or a single * for all sites")
 
 // issueLimit returns the row limit of an issues query, and the notice to show if
 // that limit cuts the result although the user did not ask for it.

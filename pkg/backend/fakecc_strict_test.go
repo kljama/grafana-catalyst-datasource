@@ -92,6 +92,49 @@ var (
 	fakeMACPattern      = regexp.MustCompile(`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$|^[0-9a-fA-F:]*\*$`)
 )
 
+// fakeParams are the query parameters of the APIs: those of the issues list in
+// IssuesList 3.1.6, and the documented ones of the site list and site-health.
+var fakeParams = map[fakeEndpoint][]string{
+	epIssues: {
+		"startTime", "endTime", "limit", "offset", "sortBy", "order", "isGlobal", "priority", "severity", "status",
+		"entityType", "category", "deviceType", "name", "issueId", "entityId", "updatedBy", "siteHierarchy",
+		"siteHierarchyId", "siteId", "fabricSiteId", "fabricVnName", "fabricTransitSiteId", "networkDeviceId",
+		"networkDeviceIpAddress", "macAddress", "view", "attribute", "aiDriven", "fabricDriven", "fabricSiteDriven",
+		"fabricVnDriven", "fabricTransitDriven",
+	},
+	epSites:        {"name", "nameHierarchy", "type", "offset", "limit"},
+	epSiteHealthV1: {"timestamp", "siteType", "offset", "limit"},
+}
+
+// checkFakeParamNames fails the test for an unknown parameter. The real API ignores
+// it without an error, so a misspelt filter would go unnoticed.
+func (f *fakeCC) checkFakeParamNames(ep fakeEndpoint, q url.Values) {
+	known, ok := fakeParams[ep]
+	for name := range q {
+		if ok && !slices.Contains(known, name) {
+			f.t.Errorf("fakeCC: %s has no parameter %q; the real API would ignore it", ep, name)
+		}
+	}
+}
+
+// fakeIssueEnums are the values of these issue fields in IssuesList 3.1.6.
+var fakeIssueEnums = map[string][]string{
+	"entityType": {"network device", "client", "application", "sensor"},
+	"category":   {"onboarding", "connectivity", "connected", "device", "availability", "utilization", "application", "sensor test", "ap anomaly", "system", "beta analytics", "unknown"},
+	"deviceType": {"access point", "border router", "access", "core", "wireless controller", "sensor", "distribution", "wireless", "wired"},
+}
+
+// fakeAttribute returns an entry of the issue's additionalAttributes.
+func fakeAttribute(issue map[string]any, key string) string {
+	attributes, _ := issue["additionalAttributes"].([]any)
+	for _, a := range attributes {
+		if m, _ := a.(map[string]any); m["key"] == key {
+			return fakeString(m, "value")
+		}
+	}
+	return ""
+}
+
 // checkFakeIssueParams answers invalid issue parameters like the real API. All
 // values are case-sensitive.
 func checkFakeIssueParams(w http.ResponseWriter, q url.Values) bool {

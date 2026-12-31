@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -120,14 +121,27 @@ func (u *upstream) send(api string, req *http.Request) (*response, error) {
 	// The limit counts bytes after decompression.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if len(body) > maxBodyBytes || errors.Is(err, httpclient.ErrResponseBodyTooLarge) {
-		log.DefaultLogger.Warn("Catalyst Center answer is too large", "api", api, "path", req.URL.Path)
+		log.DefaultLogger.Warn("Catalyst Center answer is too large", "api", api, "path", apiPath(req))
 		return nil, tooLargeError(api)
 	}
 	if err != nil {
 		return fail(err)
 	}
-	log.DefaultLogger.Debug("Catalyst Center request", "api", api, "path", req.URL.Path, "status", resp.StatusCode, "bytes", len(body), "duration", time.Since(start).String())
+	log.DefaultLogger.Debug("Catalyst Center request", "api", api, "path", apiPath(req), "status", resp.StatusCode, "bytes", len(body), "duration", time.Since(start).String())
 	return &response{status: resp.StatusCode, header: resp.Header, body: body}, nil
+}
+
+// apiPath is the path of a request for the log, without the proxy prefix. The prefix
+// is a part of the base URL, which can be a mistyped password (ADR-0014).
+func apiPath(req *http.Request) string {
+	p := req.URL.Path
+	return p[len(proxyPrefix(req)):]
+}
+
+// proxyPrefix is the path of a request before the API path.
+func proxyPrefix(req *http.Request) string {
+	p := req.URL.Path
+	return p[:max(0, strings.LastIndex(p, "/dna/"))]
 }
 
 func tooLargeError(api string) error {
@@ -156,7 +170,7 @@ func transportError(api string, req *http.Request, err error, unsent bool) error
 	switch {
 	case errors.As(err, &redirect):
 		msg = redirect.Error()
-		log.DefaultLogger.Warn("Redirect was not followed", "api", api, "target", excerpt(redirect.target, requestSecrets(req)...))
+		log.DefaultLogger.Warn("Redirect was not followed", "api", api, "target", logExcerpt(redirect.target, req))
 	case errors.Is(err, context.Canceled):
 		msg = "request was cancelled"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
@@ -174,9 +188,9 @@ func transportError(api string, req *http.Request, err error, unsent bool) error
 	case errors.As(err, &opErr):
 		showCause = true
 	}
-	args := []any{"api", api, "path", req.URL.Path, "reason", msg}
+	args := []any{"api", api, "path", apiPath(req), "reason", msg}
 	if showCause {
-		args = append(args, "err", excerpt(err.Error(), requestSecrets(req)...))
+		args = append(args, "err", logExcerpt(err.Error(), req))
 	}
 	if errors.Is(err, context.Canceled) {
 		log.DefaultLogger.Debug("Catalyst Center request failed", args...)
@@ -186,12 +200,19 @@ func transportError(api string, req *http.Request, err error, unsent bool) error
 	return &apiError{api: api, msg: msg, cause: err, unsent: unsent}
 }
 
+// checkBaseURL explains a 404 or 405: the server has no such API at this address. A
+// path in the base URL that is no proxy prefix is a likely cause (ADR-0014).
+const checkBaseURL = "check the base URL; a path in it must be the prefix of a reverse proxy"
+
 // statusError builds the error for a non-2xx answer. An excerpt of the body goes
 // to the log at DEBUG level only.
 func statusError(api string, req *http.Request, r *response) *apiError {
 	e := &apiError{api: api, status: r.status, code: numericErrorCode(r.body)}
-	log.DefaultLogger.Warn("Catalyst Center returned an error", "api", api, "path", req.URL.Path, "status", r.status, "errorCode", e.code)
-	log.DefaultLogger.Debug("Catalyst Center error body", "api", api, "excerpt", excerpt(string(r.body), requestSecrets(req)...))
+	if r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed {
+		e.msg = checkBaseURL
+	}
+	log.DefaultLogger.Warn("Catalyst Center returned an error", "api", api, "path", apiPath(req), "status", r.status, "errorCode", e.code)
+	log.DefaultLogger.Debug("Catalyst Center error body", "api", api, "excerpt", logExcerpt(string(r.body), req))
 	return e
 }
 
@@ -210,8 +231,25 @@ func requestSecrets(req *http.Request) []string {
 	return out
 }
 
+// logExcerpt returns the start of an upstream text for the log, without the
+// credentials of the request and without the proxy prefix (see apiPath).
+func logExcerpt(s string, req *http.Request) string {
+	s = redact(s, requestSecrets(req)...)
+	// The prefix comes last: it can be a part of a credential, which would then not be
+	// found any more.
+	if p := proxyPrefix(req); p != "" {
+		for _, spelling := range []string{p, unescapeJSON(p), (&url.URL{Path: p}).EscapedPath(), url.PathEscape(p), url.QueryEscape(p), html.EscapeString(p)} {
+			s = strings.ReplaceAll(s, spelling, "[removed]")
+		}
+	}
+	return shorten(s)
+}
+
 // excerpt returns at most maxLogExcerpt characters of s with the secrets removed.
-func excerpt(s string, secrets ...string) string {
+func excerpt(s string, secrets ...string) string { return shorten(redact(s, secrets...)) }
+
+// redact returns the start of s with the secrets removed.
+func redact(s string, secrets ...string) string {
 	// Look at the start only. Each removed secret leaves a marker of 9 characters
 	// and escaping makes a secret up to 7 times longer, so with this window a
 	// secret cut in half at its end never gets into the result.
@@ -238,6 +276,11 @@ func excerpt(s string, secrets ...string) string {
 		s = plain
 		remove()
 	}
+	return s
+}
+
+// shorten cuts s to one line of at most maxLogExcerpt characters.
+func shorten(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) { // one log line
 			return ' '

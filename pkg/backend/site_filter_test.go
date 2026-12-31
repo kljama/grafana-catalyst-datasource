@@ -23,9 +23,10 @@ func TestSec_R7_UnresolvedSiteNameIsAnError(t *testing.T) {
 		{"one of two is unknown", `{"siteName":["Graz","No such site"]}`, 0, "site 'No such site' not found", 0, backend.StatusBadRequest},
 		{"variable without a value", `{"siteName":["$site"]}`, 0, "site '$site' not found", 0, backend.StatusBadRequest},
 		{"site list is down", `{"siteName":["Graz"]}`, http.StatusBadGateway, "site 'Graz' could not be looked up: site list API returned 502", 0, backend.StatusBadGateway},
-		{"known name", `{"siteName":["graz"]}`, 0, "", 1, 0},
+		// Graz and its floor: a site includes the sites below it (ADR-0011).
+		{"known name", `{"siteName":["graz"]}`, 0, "", 2, 0},
 		{"blank names are no filter", `{"siteName":[""," "]}`, 0, "", 4, 0},
-		{"IDs count, names are labels", `{"siteId":["` + fakeUUID(6) + `"],"siteName":["Old name"]}`, 0, "", 1, 0},
+		{"IDs count, names are labels", `{"siteId":["` + fakeUUID(6) + `"],"siteName":["Old name"]}`, 0, "", 2, 0},
 
 		{"site health, unknown name", `{"queryType":"siteHealth","siteName":["No such site"]}`, 0, "site 'No such site' not found", 0, backend.StatusBadRequest},
 		{"site health, known name", `{"queryType":"siteHealth","siteName":["Graz"]}`, 0, "", -1, 0},

@@ -79,6 +79,17 @@ func siteMatchesQuery(siteData map[string]any, siteIDs []string, siteNames []str
 	return false
 }
 
+// rowHasSiteName reports whether the site of a row has this name itself. Rows also
+// match a query because of their parent. Some versions send the full path as the name.
+func rowHasSiteName(row map[string]any, name string) bool {
+	full := strings.TrimSpace(getMapStr(row, "siteName"))
+	if strings.EqualFold(full, name) {
+		return true
+	}
+	last := full[strings.LastIndex(full, "/")+1:]
+	return strings.HasPrefix(strings.ToLower(full), "global/") && strings.EqualFold(last, name)
+}
+
 // matchSiteNameOrHierarchy checks if a site name matches target directly or as any segment in a hierarchy path.
 // e.g., "Global/Österreich/Wien" matches "Wien", "Österreich", or "Global".
 // It also handles leading/trailing whitespace (e.g. " All Sites") and subpaths (e.g. "Österreich/Wien").

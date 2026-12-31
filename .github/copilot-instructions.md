@@ -60,7 +60,7 @@ Catalyst Center organizes endpoints by domain:
 **Base URL Rules:**
 - The configured `baseUrl` must specify the root host (for example: `https://catalyst.example.com`).
 - Do not append `/dna` or `/dna/intent/api` to `baseUrl`.
-- Preserve any reverse-proxy path prefix that precedes `/dna` (for example: `https://proxy.corp/catalyst`).
+- Preserve any reverse-proxy path prefix (for example: `https://proxy.corp/catalyst`). It ends before `/dna`, if the URL has it (ADR-0014).
 
 ### 3.2 Authentication and Header Standards
 
@@ -96,7 +96,7 @@ Follow Catalyst Center parameter naming and type rules:
 | Time range | `startTime`, `endTime` | Integer epoch milliseconds | UTC timestamp in milliseconds |
 | Pagination | `limit` | Integer (`1` to `25`) | Records per request of the issues API |
 | Pagination | `offset` | Integer (`>= 1`) | One-based starting record index |
-| Site filter | `siteId` | UUID string, repeated for several sites | Example: `7f6c0f40-...` |
+| Site filter | `siteHierarchyId` | `*<site UUID>*`, repeated for several sites | Includes the sites below (ADR-0011) |
 | Device filter | `deviceId` | UUID string | Example: `9b2d3a10-...` |
 | Client filter | `macAddress` | Hexadecimal string | Colon-separated or hyphen-separated MAC |
 | Priority | `priority` | Uppercase `P1` to `P4`, repeated for several values | API priority values |
