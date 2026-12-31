@@ -14,9 +14,9 @@ Query **Cisco Catalyst Center** (formerly DNA Center) assurance data directly fr
 - **Dynamic Query Editor**: The UI adapts to the selected endpoint, showing relevant filters.
   - **For Alerts**: Filter by Site, Device, MAC, Priority, and Status.
   - **For Site Health**:
-    - Build time series visualizations with a dynamic interval (1/5th of the selected time range).
-    - Filter by Site Type, Parent Site Name, and Site Name.
-    - Select specific metrics to visualize (e.g., Client Count, Health Score, AP Count).
+    - A table with one row per site and one column per metric.
+    - Filter by Site Type, Site and Parent Site.
+    - Metrics for clients, network devices and open issues.
 - **Template Variable Support**: Dynamically populate dashboard variables with `priorities`, `issue statuses`, `sites`, `devices`, and `MAC addresses`.
 - **Secure Credential Handling**: Uses Grafana's `secureJsonData` to encrypt credentials.
 - **Automatic Token Management**: The Go backend handles API token acquisition and refresh automatically.
@@ -81,11 +81,10 @@ Grafana caches data source settings for up to 5 seconds. If you edit a data sour
 ### Alerts Endpoint
 
 - **Site**: Filter by one or more sites. A site includes all sites below it: an area shows the issues of its buildings and floors. Global shows all issues; while the site list of Catalyst Center is unavailable, issues without a site are missing. Hand-written queries can use `siteId` (UUID) or `siteName`, a name or a full path such as `Global/Austria/Vienna/HQ`.
-- **Device ID**: Filter by device UUID.
-- **Device IP**: Filter by the IP address of the device.
-- **MAC Address**: Filter by client MAC address.
-- **Priority**: Comma-separated list (e.g., `P1,P2`).
-- **Status**: Comma-separated list (`ACTIVE,RESOLVED,IGNORED`).
+- **Device ID**, **Device IP**, **MAC Address**: One or more values, separated by commas.
+- **Issue Type**: Internal name of the issue, for example `switch_cpu_high`. Several values are possible.
+- **Priority**, **Status**: One or more values.
+- **AI-Driven**, **Global Issues**: Any, Yes or No.
 - **Limit**: Maximum number of issues to return, newest first. Default 100, at most 1000. The panel shows a notice when the default or the maximum cuts the result.
 
 The table has these columns:
@@ -104,9 +103,14 @@ The table has these columns:
 
 ### Site Health Endpoint
 
-- **Site Type**: Filter by `AREA` or `BUILDING`.
-- **Parent Site Name / Site Name**: Filter by site hierarchy.
-- **Metrics**: Select one or more metrics to visualize as a time series (e.g., `clientCount`, `healthScore`, `accessPointCount`).
+The table has one row per site with the latest values at the end of the time range. The issue counts cover the time range, at most 180 days.
+
+- **Site Type**: Area, building or floor. Without a type: areas and buildings, and floors that are selected in Site. An area includes the devices of its buildings, so select one type before you add up values.
+- **Site**: One or more sites, each with all sites below it.
+- **Parent Site**: Only the sites directly below this one.
+- **Metrics**: Each metric is a column. Without a selection, the table has all columns of the older site health API.
+
+The plugin uses the site health summaries API. Some metrics, such as Network Health Average, exist only in the older API. A query that contains one of them is answered by the older API completely; metrics that it does not have, such as the issue counts, are then empty, with a notice. Put them into a second query.
 
 ---
 
@@ -116,9 +120,13 @@ Use the following functions in the Variable Query Editor to create dynamic filte
 
 - `priorities()`: Returns `P1`, `P2`, `P3`, `P4`.
 - `issueStatuses()`: Returns `ACTIVE`, `RESOLVED`, `IGNORED`.
-- `sites(search:"<text>")`: Fetches unique site names from recent issues.
-- `devices(search:"<text>")`: Fetches unique device IDs from recent issues.
-- `macs(search:"<text>")`: Fetches unique MAC addresses from recent issues.
+- `sites(search:"<text>")`: All sites. The text is the full path, the value is the site ID.
+- `devices(search:"<text>")`: IDs of network devices from the 125 newest issues.
+- `macs(search:"<text>")`: MAC addresses of clients and access points from the 125 newest issues.
+
+`devices` and `macs` use the time range of the dashboard, at least 24 hours. Set the variable to refresh on time range change.
+
+All pickers of the query editor offer the dashboard variables. Variables with several values and "All" work in every filter except Parent Site. "All" of `devices` and `macs` means the listed values; enter `*` as custom "All" value to remove the filter. At most 50 sites can be selected; sites below other selected sites do not count.
 
 A variable with an empty value, for example an empty text box or a query variable without options, removes its filter: the panel then shows the data of **all** sites (or devices, or MAC addresses), without a notice. A filter with a variable that does not exist is not removed: depending on the field, the panel shows an error or an empty table.
 
@@ -147,6 +155,9 @@ Common messages:
 - **a site ID of the query contains the wildcard \***: Use complete site IDs. A single `*` means all sites.
 - **returned 404 Not Found: check the base URL**: The server does not have this API at the configured address. A path in the base URL must be the prefix of a reverse proxy.
 - **selected sites are not in the site list**: The sites were deleted, or the query has a text that is not a site ID.
+- **The older site health API is used instead**: The site health summaries API failed. The notice shows the reason. Issue counts and floors are missing until it works.
+- **has no metric X. The column is empty**: See [Site Health Endpoint](#site-health-endpoint).
+- **unknown site type**: Use area, building or floor.
 - **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.
 - **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.
 - **the data source setting jsonData.… must be …**: A provisioned setting has the wrong type, for example `"true"` in quotes.

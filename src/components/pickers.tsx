@@ -68,7 +68,7 @@ export const SitePicker: React.FC<SitePickerProps> = ({ datasource, siteId = [],
     <AsyncSelect<string>
       isMulti
       aria-label="Site"
-      width={60}
+      width={40}
       loadOptions={loadOptions}
       defaultOptions
       allowCustomValue
@@ -98,7 +98,7 @@ type ListPickerProps = {
 export const ListPicker: React.FC<ListPickerProps> = ({ label, options, value = [], onChange, placeholder }) => (
   <MultiSelect
     aria-label={label}
-    width={60}
+    width={40}
     options={[...variableOptions(), ...options]}
     value={value.map((v) => options.find((o) => o.value === v) ?? { label: v, value: v })}
     onChange={(v) => onChange(v.map((item) => item.value!))}

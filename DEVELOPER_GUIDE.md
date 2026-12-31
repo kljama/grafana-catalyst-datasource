@@ -40,7 +40,8 @@ The plugin follows a **backend-driven architecture** where:
          └─► Cisco Catalyst Center API
              - /dna/system/api/v1/auth/token
              - /dna/data/api/v1/assuranceIssues
-             - /dna/intent/api/v1/site-health
+             - /dna/data/api/v1/siteHealthSummaries
+             - /dna/intent/api/v1/site-health (metrics of the older API, fallback)
 ```
 
 ---

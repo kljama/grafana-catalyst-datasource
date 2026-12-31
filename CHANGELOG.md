@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - unreleased
+
+Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
+
+This release adds the site health summaries API and corrects the editors and dashboard variables. It was tested with a simulated server that follows the API specification, not with real site health data.
+
+### Before you update
+- **The rows "All Sites" and "All Buildings" are gone** from site health. They counted every site a second time. Sums, averages, minimums and row counts over a panel change, and so do alert rules that use them. A query that names one of them as its site still gets it.
+- **Site health with a selected site shows other rows:**
+  - All sites below the selected one, not only the next level.
+  - No longer other sites that have the same name.
+  - Global shows all sites. Before, it showed only the sites directly below it.
+- **Values can come from another API.** Queries whose metrics all exist in the site health summaries API use it. Column names stay the same, and the documentation describes the same quantities. Compare important panels and alert thresholds after the update. Rows can be in another order.
+- **A site type other than area, building or floor is an error.** Before, it was sent to Catalyst Center.
+- **`wiredClients` and `wirelessClients` in hand-written queries** never show the number of good clients any more.
+- **The variable `sites` returns all sites**, not only those with recent issues. Its text is now the full path; the value is still the ID. A regular expression on the text may need a change.
+- **Multi-value variables now filter.** Panels that were empty because of them show data.
+- Panels saved with this version can fail in 1.5.0, because several site types are saved as a list.
+
+### Added
+- **Site health:** issue counts (total, P1 to P4), client data usage, health percentages per device type, floors, and the full site path.
+- **Dashboard variables** can be selected in all pickers of the query editor.
+- **Several values**, separated by commas, in Device ID, Device IP, MAC Address and Issue Type.
+- **AI-Driven and Global Issues** can also select the issues that are not AI-driven or not global.
+- **Notices** for metrics that the API does not have and for unknown priorities and statuses.
+
+### Changed
+- **The site picker** shows full paths and reads the site list once per editor.
+- **A new site health query** starts with six metrics. Saved queries without metrics still show all columns of the older API.
+- **If the new API fails**, the older one answers, with a notice on the panel.
+- **The setting "API Endpoint"** is now called "Default query type". It never affected saved queries.
+
+### Fixed
+- **Variables with several values or "All"** gave an empty table.
+- **The variables `devices` and `macs`** were always empty. They use the time range of the dashboard, at least 24 hours.
+- **The user name** in the data source settings looked empty although it was stored.
+
 ## [1.5.0] - 2026-12-31
 
 Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.

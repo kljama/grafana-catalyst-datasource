@@ -1,6 +1,6 @@
 # 0007: Limits for queries and answers
 
-Status: accepted (2026-12-30)
+Status: accepted (2026-12-30), extended by 0015 (500 pages of site health summaries) and 0017 (values per query)
 
 **Context.** All users share one service account and its request budget, and all organizations share one plugin process. A single query could cause thousands of requests, and a single answer could fill the memory.
 

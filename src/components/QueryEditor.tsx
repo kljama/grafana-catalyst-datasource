@@ -140,7 +140,7 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
   ) => (
     <InlineField label={label} labelWidth={LABEL_WIDTH} tooltip={tooltip}>
       <Input
-        width={60}
+        width={40}
         value={filters[key] ?? ''}
         onChange={(e) => update({ [key]: e.currentTarget.value })}
         placeholder={placeholder}
@@ -209,7 +209,7 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               tooltip="Saved by an older plugin version. It is neither a device UUID nor an IP address, so it does not filter. Use Device ID or Device IP instead."
             >
               <Input
-                width={60}
+                width={40}
                 value={filters.deviceId}
                 readOnly
                 addonAfter={
