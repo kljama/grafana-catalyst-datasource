@@ -41,6 +41,10 @@ const (
 	// works without it (ADR-0011).
 	siteLookupTimeout = 5 * time.Second
 
+	// Every request that needs the site list waits this long for the refresh of an
+	// expired list, counted from its start. Then it uses the old list.
+	staleListWait = 500 * time.Millisecond
+
 	healthLoginInterval = 10 * time.Second // time between two logins of the health check
 
 	maxLogExcerpt = 200 // characters of an upstream body in the DEBUG log

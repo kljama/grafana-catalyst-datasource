@@ -24,13 +24,14 @@ type SiteTranslator struct {
 	// cacheTTL defines how long the cache is considered valid.
 	cacheTTL time.Duration
 
-	mu          sync.RWMutex
-	idToSite    map[string]Site // key: ID in lower case
-	allSites    []Site
-	incomplete  bool      // the list was cut by a limit
-	lastRefresh time.Time // zero: never loaded
-	failure     error
-	failedUntil time.Time
+	mu           sync.RWMutex
+	idToSite     map[string]Site // key: ID in lower case
+	allSites     []Site
+	incomplete   bool      // the list was cut by a limit
+	lastRefresh  time.Time // zero: never loaded
+	refreshStart time.Time // zero: no refresh is running
+	failure      error
+	failedUntil  time.Time
 }
 
 // NewSiteTranslator creates a new translator instance.
@@ -40,10 +41,19 @@ func NewSiteTranslator(client *Client) *SiteTranslator {
 
 // EnsureCache ensures that the site cache is populated and not stale.
 // If the cache is empty or has expired, it triggers a refresh. An old list is
-// used if the refresh fails.
+// used if the refresh fails or takes longer than staleListWait. The refresh then
+// goes on in the background, and callers that come later do not wait for it.
 func (st *SiteTranslator) EnsureCache(ctx context.Context) error {
 	if done, err := st.cached(); done {
 		return err
+	}
+	if wait, usable := st.staleWait(); usable {
+		if wait <= 0 {
+			return nil
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
 	}
 	err := shared(ctx, apiSites, &st.refresh, "sites", siteListTimeout, st.load)
 	if err != nil && st.loaded() {
@@ -70,6 +80,26 @@ func (st *SiteTranslator) cached() (bool, error) {
 	return false, nil
 }
 
+// staleWait returns how long a caller waits for the running or next refresh if there
+// is an old list. usable is false without a list.
+func (st *SiteTranslator) staleWait() (wait time.Duration, usable bool) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	if st.lastRefresh.IsZero() {
+		return 0, false
+	}
+	if st.refreshStart.IsZero() {
+		return staleListWait, true
+	}
+	return staleListWait - time.Since(st.refreshStart), true
+}
+
+func (st *SiteTranslator) setRefreshStart(t time.Time) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.refreshStart = t
+}
+
 func (st *SiteTranslator) loaded() bool {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
@@ -82,6 +112,8 @@ func (st *SiteTranslator) load(ctx context.Context) error {
 	if done, err := st.cached(); done {
 		return err
 	}
+	st.setRefreshStart(time.Now())
+	defer st.setRefreshStart(time.Time{})
 	sites, incomplete, err := st.client.fetchSites(ctx)
 	if err != nil {
 		// Remember only answers of the site list API. The token source remembers

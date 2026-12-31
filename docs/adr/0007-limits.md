@@ -22,6 +22,7 @@ Status: accepted (2026-12-30)
 | Concurrent requests per datasource | 5, a login does not count | wait |
 | One request, one query | 30 s, 2 min | error |
 | Wait of an issues query for the site list, if it filters by site ID | 5 s | the filter works without it (0011) |
+| Wait for the refresh of an expired site list, counted from its start | 0.5 s | the old list is used; the refresh goes on in the background |
 | Failed login, failed site list | not repeated for 30 s | the same error |
 | Token refused by one API | that API is not asked for 30 s | the same error |
 | Login because of a 401 | once in 30 s | error |
