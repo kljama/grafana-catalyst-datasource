@@ -19,7 +19,11 @@ Status: accepted (2026-12-31), replaces the choice of the API and the fallback o
 
 - **Floors:** the older API has none, so none of their values can come from it. A site type `floor` therefore counts as a need for the new API. A floor in the site selection alone does not.
 - **No fallback.** If siteHealthSummaries is needed and fails, the query is an error. This includes a timeout and an incomplete list. The same holds for the column `siteHierarchy` if the site list is unavailable.
-- **Shared state** only for an answer that means "this API does not exist": 404, 405 and 501, for 30 seconds. Any other failure belongs to its query.
+- **An answer with status 200 that is not the full truth is a failure too,** because an alert rule would see too few rows or an empty column:
+  - fewer rows than `page.count` says. The specification describes it as the number of all records after filtering. An answer without this number is accepted;
+  - `"response": null` instead of a list;
+  - a selected metric of this API whose field is in no row of the result. The value null is no failure (the specification has it for the coordinates of areas and floors): the column is empty, and no similar field takes its place. Names that no API has stay an empty column with a notice (0015).
+- **Shared state** only for an answer that means "this API does not exist": 404, 405 and 501, for 30 seconds. Any other failure belongs to its query. One older rule stays: after a 401 that a new login does not cure, this API is not asked for 30 seconds (0007).
 - **Limits of siteHealthSummaries:** 40 full pages (800 sites) and 60 seconds. If the site list shows that a query needs more sites, no page is requested. Equal requests that run at the same time are sent once per data source, whatever metrics the queries show. For this, the start of the time range is rounded down to 4 seconds.
 - **Parameters** of any request are limited to 6,900 bytes. The gateway of the sandbox answered 431 at about 7 KB; 125 device IDs need 6.8 KB.
 - The frame names the API that answered. The query inspector shows it.

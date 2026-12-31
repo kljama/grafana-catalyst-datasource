@@ -138,7 +138,11 @@ Use the following functions in the Variable Query Editor to create dynamic filte
 
 `devices` and `macs` use the time range of the dashboard, at least 24 hours. Set the variable to refresh on time range change.
 
-All pickers of the query editor offer the dashboard variables. Variables with several values and "All" work in every filter except Parent Site. "All" of `devices` and `macs` means the listed values; enter `*` as custom "All" value to remove the filter. `*` removes the filter also if it is one of several values. At most 50 sites can be selected; sites below other selected sites do not count. A panel that is repeated over `sites` runs once for every site: limit the variable with a search text.
+All pickers of the query editor offer the dashboard variables. Variables with several values and "All" work in every filter except Parent Site. "All" of `devices` and `macs` means the listed values. With `*` as custom "All" value, "All" removes the filter for sites, priority, status and site type; for `devices` and `macs` it then means every issue that has a device or a MAC address.
+
+A `*` that you enter in a field yourself is not the same as "All". In Device ID, Device IP, MAC Address and Issue Type it is a wildcard of Catalyst Center: `*` finds issues that have any value. It cannot be one of several values. As a site it means all issues, but no site in site health: leave the field empty to see all sites.
+
+At most 50 sites can be selected; sites below other selected sites do not count. A panel that is repeated over `sites` runs once for every site: limit the variable with a search text.
 
 A variable with an empty value, for example an empty text box or a query variable without options, removes its filter: the panel then shows the data of **all** sites (or devices, or MAC addresses), without a notice. A filter with a variable that does not exist is not removed: depending on the field, the panel shows an error or an empty table.
 
@@ -164,7 +168,8 @@ Common messages:
 - **site 'X' not found**: The query filters by a site name that Catalyst Center does not have, or by a dashboard variable that does not exist. A variable with an empty value is no error, see [Template Variables](#template-variables).
 - **site 'X' is ambiguous**: Several sites have this name. Use the full path or select the site in the query editor.
 - **site 'X' may be ambiguous**: The site list could not be read completely, so another site can have this name. The solution is the same.
-- **a site ID of the query contains the wildcard \***: Use complete site IDs. A single `*` means all sites.
+- **a site ID of the query contains the wildcard \***: Use complete site IDs, or no site for all sites.
+- **did not return the complete list of sites**, **returned no X for any site**: The answer of the site health summaries API was not complete. The query is an error, so that an alert rule does not work with missing values. Try again later.
 - **returned 404 Not Found: check the base URL**: The server does not have this API at the configured address. A path in the base URL must be the prefix of a reverse proxy.
 - **selected sites are not in the site list**: The sites were deleted, or the query has a text that is not a site ID.
 - **no API of Catalyst Center has both**: See [Site Health Endpoint](#site-health-endpoint).
