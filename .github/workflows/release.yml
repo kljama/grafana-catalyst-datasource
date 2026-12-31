@@ -82,6 +82,10 @@ jobs:
           [ "v$VERSION" = "$GITHUB_REF_NAME" ] || { echo "::error::plugin.json says $VERSION"; exit 1; }
           ARCHIVE="$PLUGIN_ID-$VERSION.zip"
 
+          # The chmod below would hide a binary that the build did not make.
+          [ -x "dist/${PLUGIN_ID}_linux_amd64" ] || { echo "::error::The backend for linux/amd64 is missing or not executable"; exit 1; }
+          [ -s dist/go_plugin_build_manifest ] || { echo "::error::The Go build manifest is missing"; exit 1; }
+
           # Only known files may ship.
           ALLOWED="^\./(plugin\.json|module\.js(\.map)?|README\.md|CHANGELOG\.md|LICENSE(\.txt)?|img/[^/]+\.(svg|png)|go_plugin_build_manifest|${PLUGIN_ID}_[a-z]+_[a-z0-9]+(\.exe)?)$"
           UNEXPECTED=$(cd dist && find . -type f | grep -vE "$ALLOWED" || true)
