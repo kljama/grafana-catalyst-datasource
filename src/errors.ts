@@ -150,16 +150,3 @@ export function parseError(error: any): CatalystError {
   // Default to QueryError
   return new QueryError(error.message || 'An unexpected error occurred');
 }
-
-/**
- * Format error for display to users
- */
-export function formatErrorMessage(error: CatalystError): string {
-  const parts = [error.userMessage || error.message];
-  
-  if (error.remediation) {
-    parts.push('\n\nHow to fix:', error.remediation);
-  }
-  
-  return parts.join(' ');
-}
