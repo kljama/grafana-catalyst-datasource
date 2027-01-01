@@ -31,16 +31,18 @@ Status: accepted (2027-01-01). Replaces the assumptions about the limit in 0018 
 
 All rows hold for a refresh every minute and 0.3 s per answer. The 7 panels with one viewer, at 800 sites, outside these two conditions:
 
-| Refresh, time per answer | Failed evaluations of 45 | Failed panel queries |
-|---|---|---|
-| every minute, 0.7 s | 0 to 1 | 0 of 105 |
-| every minute, 0.8 or 1 s | 15 | 0 of 105 |
-| every 30 s, 0.3 s | 0 to 4 | 4 to 12 of 210 |
-| every 10 s, 0.3 s | 0 to 15 | 89 to 90 of 630 |
+| Refresh, time per answer | Failed evaluations of 45 | Failed panel queries | Worst single run: evaluations, panel queries |
+|---|---|---|---|
+| every minute, 0.7 s | 0 to 1 | 0 of 105 | 2, 0 |
+| every minute, 0.8 or 1 s | 15 | 0 of 105 | 15, 0 |
+| every 30 s, 0.3 s | 0 to 4 | 4 to 12 of 210 | 11, 16 |
+| every 10 s, 0.3 s | 0 to 15 | 89 to 90 of 630 | 15, 90 |
+
+As in the first table, the ranges are the lowest and highest mean over the variants. Single runs can be worse.
 
 - **Slow answers:** one query of the site health summaries reads up to 41 pages one after another. An alert rule has 30 s. At 0.8 s per answer, every evaluation of the rule on the summaries ends with "did not answer in time", without any 429. A panel still gets its data, because its read has 60 s.
 - **Faster refresh:** the summaries take more requests than the limit allows (429). Every 10 s, a panel that needs about 12 s is also cancelled by the next refresh of the simulation.
-- With 500 sites, no query failed with a refresh every 30 or 10 s, or with 0.8 or 1 s per answer.
+- With 500 sites, no query failed in any run with a refresh every 30 or 10 s, or with 0.8 or 1 s per answer.
 
 The numbers of this table and of the list come from a copy of the test with the refresh interval, the answer time and the number of sites changed. That copy is not part of the repository. The load of the test has 799 sites; with exactly 800 (41 pages), the row of one viewer in the first table also had no failure.
 
@@ -66,10 +68,10 @@ The numbers of this table and of the list come from a copy of the test with the 
   - Except with the 3 s retry, the slowest errors took 30 to 60 seconds instead of at most 23. A rule has 30 seconds.
   - Which wait helps depends on what a real system does, and that is not known: how it counts a minute and whether it sends `Retry-After`.
 
-  Candidate for a later release, after a real 429 was seen: one retry after 3 s if there is no `Retry-After`. It is not free: in one variant it moved failures from panels to rules (rules 5.8 to 10.8 of 45, panels 46.2 to 26.4 of 180).
+  Candidate for a later release, after a real 429 was seen: one retry after 3 s if there is no `Retry-After`. It is not free: in one variant it moved failures from panels to rules (means of 30 runs: rules 5.8 to 10.8 of 45, panels 46.2 to 26.4 of 180).
 
 - **No budget** (0020). The limits count per client address, but the plugin does not know who else uses that address, and the two instances of Grafana 13.4.1 do not know each other.
-- **800 sites per query of siteHealthSummaries stay,** now for another reason than in 0018. 800 sites need 41 requests. A panel and an alert rule do not share them, so both together need 82 of 100 per minute. That is enough for one viewer with one query of the summaries, a refresh every minute and 0.3 s per answer. It is not enough for five viewers, a second query, a faster refresh or answers of 0.8 s (tables above): viewers share a result for 30 seconds only. The 40 pages and 60 seconds of 0018 stay; the 60 seconds help a panel, not an alert rule with its 30. With 1000 sites and a higher limit for the query, up to 3 of 45 evaluations of the rules failed in the same simulation, with one viewer. `TestDocumentedLimits` checks the 800 sites with one viewer, a refresh every minute and 0.3 s per answer.
+- **800 sites per query of siteHealthSummaries stay,** now for another reason than in 0018. 800 sites need 41 requests. A panel and an alert rule do not share them, so both together need 82 of 100 per minute. That is enough for one viewer with one query of the summaries, a refresh every minute and 0.3 s per answer. It is not enough for five viewers, a second query, a faster refresh or answers of 0.8 s (tables above): viewers share a result for 30 seconds only. The 40 pages and 60 seconds of 0018 stay; the 60 seconds help a panel, not an alert rule with its 30. With 1000 sites and a higher limit for the query, a mean of up to 3 of 45 evaluations of the rules failed in the same simulation, with one viewer (worst single run: 6). `TestDocumentedLimits` checks the 800 sites with one viewer, a refresh every minute and 0.3 s per answer.
 - **`isGlobal=false` is still sent** for "Global Issues: No". The API reference says that all issues are returned then, the specification says only those that are not global. A change could silence alert rules. Editor and README say that the effect is unclear.
 - **`fabricVnDriven` is not sent.** The specification says that `true` returns only issues of fabric virtual networks. It would remove all others, not add the missing ones.
 - **Error texts:**
