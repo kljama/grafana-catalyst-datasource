@@ -364,10 +364,11 @@ func partOfSecret(s string, req *http.Request) bool {
 
 var epochMillis = regexp.MustCompile(`\b\d{13}\b`)
 
-// readyEndTime finds the endTime that siteHealthSummaries recommends in the text of a 400
-// if there is no complete data for the endTime of the request yet. The form of the text is
-// not documented, so only a number counts that is a time within the range of the request,
-// and only if there is no second one.
+// readyEndTime finds the endTime that siteHealthSummaries recommends if there is no complete
+// data for the endTime of the request yet. Cisco says only that the request fails then and
+// that the error message names the recommended endTime. That this is a 400 with the time in
+// epoch milliseconds is an assumption of the plugin (ADR-0022). So only a number counts that
+// is a time within the range of the request, and only if there is no second one.
 func readyEndTime(req *http.Request, body []byte) (ready int64, ok bool) {
 	if len(body) > maxErrorBytes {
 		return 0, false

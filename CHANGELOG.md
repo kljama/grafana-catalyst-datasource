@@ -23,7 +23,7 @@ Saved panels, variables and alert rules keep their requests, rows, columns and v
 ### Changed
 - **A 403 says what to check:** the role of the account may lack the permission for this API. A proxy or firewall in between can also answer 403.
 - **A refused login** says that the plugin supports only Basic authentication, not the AES key encryption that can be enabled in Catalyst Center.
-- **Site health summaries of a past time range:** if Catalyst Center has no complete data for the end of the range yet, the error names the end that it recommends.
+- **Site health summaries of a past time range:** Cisco says that the request fails if there is no complete data for the end of the range yet, and that the error message names a usable end. The plugin shows this end in its error only if the answer has status 400 and its text has exactly one time in epoch milliseconds inside the requested range. Cisco does not document this form, and no such answer of a real system was seen.
 - **The login** sends the header `Content-Type`, which the documents require.
 
 ### Fixed
