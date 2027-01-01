@@ -253,7 +253,11 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               placeholder="All statuses"
             />
           </InlineField>
-          <InlineField label="Limit" labelWidth={LABEL_WIDTH}>
+          <InlineField
+            label="Limit"
+            labelWidth={LABEL_WIDTH}
+            tooltip="One request per 25 issues. Catalyst Center 3.1.6 accepts 50 requests for issues per minute from one Grafana server, so a limit of 1000 (40 requests) uses most of them."
+          >
             <Input
               width={20}
               type="number"
@@ -271,7 +275,11 @@ const QueryEditor: React.FC<Props> = ({ query, onChange, onRunQuery, datasource 
               onChange={(v) => update({ aiDriven: fromTristate(v) })}
             />
           </InlineField>
-          <InlineField label="Global Issues" labelWidth={LABEL_WIDTH} tooltip="Issues that affect several sites or devices.">
+          <InlineField
+            label="Global Issues"
+            labelWidth={LABEL_WIDTH}
+            tooltip="Yes: only issues that affect many devices or sites. The effect of No is unclear: some documents of Cisco say that it shows only the other issues, some say that it shows all."
+          >
             <RadioButtonGroup
               options={TRISTATE_OPTIONS}
               value={toTristate(filters.isGlobal)}
