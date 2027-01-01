@@ -162,7 +162,9 @@ func (l load) run(t *testing.T, settings string) (res loadResult) {
 var (
 	loadHealthNew  = `{"queryType":"siteHealth","metrics":["issueCount","p1IssueCount"]}`
 	loadHealthSave = `{"queryType":"siteHealth","metrics":["clientCount","healthyNetworkDevicePercentage"]}`
-	loadOverview   = []string{
+	// loadHealthBuildings is a second, different query of the site health summaries.
+	loadHealthBuildings = `{"queryType":"siteHealth","siteType":["building"],"metrics":["p1IssueCount"]}`
+	loadOverview        = []string{
 		`{"limit":25,"priority":["P1"]}`,
 		`{"limit":100}`,
 		`{"limit":100,"status":["RESOLVED"]}`,
@@ -234,6 +236,9 @@ func documentedLoads() (all []load) {
 		{name: "200 sites, 5 viewers", sites: 200, panels: loadOverview, viewers: fiveViewers},
 		{name: "500 sites, 5 viewers", sites: 500, panels: loadOverview, viewers: fiveViewers},
 		{name: "800 sites, 1 viewer", sites: maxSummaryRows - 1, panels: loadOverview, viewers: oneViewer},
+		{name: "800 sites, 5 viewers", sites: maxSummaryRows - 1, panels: loadOverview, viewers: fiveViewers},
+		{name: "800 sites, two summary panels, 1 viewer", sites: maxSummaryRows - 1, panels: []string{loadHealthNew, loadHealthBuildings}, viewers: oneViewer},
+		{name: "8 issue panels, 1 viewer", sites: 200, panels: issuePanels[:8], viewers: oneViewer},
 		{name: "12 issue panels, 1 viewer", sites: 200, panels: issuePanels, viewers: oneViewer},
 		{name: "an issue panel with limit 1000, 1 viewer", sites: 200, panels: append([]string{`{"limit":1000}`}, loadOverview...), viewers: oneViewer, issues: 2000},
 		{name: "rules only", sites: 500},
@@ -321,9 +326,10 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// The documented limits are enough for a dashboard and three rules on a system with as many
-// sites as one query can read, also if both have their own instance. More sites per query
-// (limits.go) would end this: the panel and the rule read the site health summaries apart.
+// The documented limits are enough for one viewer's dashboard and three rules on a system with
+// as many sites as one query can read, also if both have their own instance. More sites per
+// query (limits.go) would end this: the panel and the rule read the site health summaries apart.
+// They are not enough for five viewers or for two different panels of the summaries (ADR-0022).
 func TestDocumentedLimits(t *testing.T) {
 	n := 0
 	for _, l := range documentedLoads() {
