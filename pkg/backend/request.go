@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -210,8 +212,14 @@ const checkBaseURL = "check the base URL; a path in it must be the prefix of a r
 // to the log at DEBUG level only.
 func statusError(api string, req *http.Request, r *response) *apiError {
 	e := &apiError{api: api, status: r.status, code: numericErrorCode(r.body)}
-	if r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed {
+	switch {
+	case r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed:
 		e.msg = checkBaseURL
+	case r.status == http.StatusBadRequest && api == apiHealthSummaries:
+		if ready, ok := readyEndTime(req, r.body); ok {
+			e.msg = fmt.Sprintf("the data for the end of the time range may not be ready yet; use a time range that ends at %s (endTime %d)",
+				time.UnixMilli(ready).UTC().Format("2006-01-02 15:04:05 UTC"), ready)
+		}
 	}
 	log.DefaultLogger.Warn("Catalyst Center returned an error", "api", api, "path", apiPath(req), "status", r.status, "errorCode", e.code)
 	log.DefaultLogger.Debug("Catalyst Center error body", "api", api, "excerpt", logExcerpt(string(r.body), req))
@@ -349,6 +357,38 @@ func hexRune(s string) (rune, bool) {
 	return rune(n), err == nil
 }
 
+// partOfSecret reports whether s is in a credential of the request. An answer can repeat it.
+func partOfSecret(s string, req *http.Request) bool {
+	return s != "" && slices.ContainsFunc(requestSecrets(req), func(secret string) bool { return strings.Contains(secret, s) })
+}
+
+var epochMillis = regexp.MustCompile(`\b\d{13}\b`)
+
+// readyEndTime finds the endTime that siteHealthSummaries recommends if there is no complete
+// data for the endTime of the request yet. Cisco says only that the request fails then and
+// that the error message names the recommended endTime. That this is a 400 with the time in
+// epoch milliseconds is an assumption of the plugin (ADR-0022). So only a number counts that
+// is a time within the range of the request, and only if there is no second one.
+func readyEndTime(req *http.Request, body []byte) (ready int64, ok bool) {
+	if len(body) > maxErrorBytes {
+		return 0, false
+	}
+	q := req.URL.Query()
+	start, _ := strconv.ParseInt(q.Get("startTime"), 10, 64)
+	end, _ := strconv.ParseInt(q.Get("endTime"), 10, 64) // 0: the request has none
+	for _, text := range epochMillis.FindAllString(string(body), -1) {
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || n <= start || n >= end || n == ready {
+			continue
+		}
+		if ok || partOfSecret(text, req) {
+			return 0, false
+		}
+		ready, ok = n, true
+	}
+	return ready, ok
+}
+
 // numericErrorCode reads the errorCode of a Catalyst Center error body. The
 // response field is a list on /dna/data and an object on /dna/intent. Only short
 // numbers are returned: anything else would be upstream text.
@@ -449,6 +489,8 @@ func (c *Client) get(ctx context.Context, api, endpoint string, params url.Value
 		case resp.status == http.StatusUnauthorized:
 			e.msg = "the token was rejected although the login works; check the role of the account in Catalyst Center"
 			c.tokens.Reject(api, token, e)
+		case resp.status == http.StatusForbidden:
+			e.msg = "the account may lack the permission for this API; check its role in Catalyst Center, and any proxy in between"
 		case resp.status == http.StatusTooManyRequests:
 			e.msg = "Catalyst Center rate limit reached"
 			if wait > 0 {

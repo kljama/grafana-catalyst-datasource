@@ -166,11 +166,18 @@ go test ./pkg/backend/... -v
 go test ./pkg/backend/... -cover
 ```
 
-`TestLoad` simulates whole dashboards against a server with a request limit. This prints the numbers of ADR-0019, in about 6 minutes:
+`TestLoad` simulates whole dashboards against a server with a request limit. `TestLoadNumbers` prints the numbers behind ADR-0019 and ADR-0022. `LOAD_MINUTES` is the simulated time (default 5), `LOAD_RUNS` the number of runs, `LOAD_SWEEP` starts the alert rules of each run at another second of the minute, and `LOAD_ONLY` is a part of the load names (`documented`: the limits that Cisco documents). Go stops a test after 10 minutes, so each command needs `-timeout`.
 
 ```bash
-LOAD_RUNS=30 LOAD_SWEEP=1 go test ./pkg/backend -run '^TestLoadNumbers$' -v | grep LOAD
+# ADR-0022, the table of loads: both commands (about 90 and 40 minutes)
+LOAD_ONLY=documented LOAD_MINUTES=15 LOAD_RUNS=30 LOAD_SWEEP=1 go test ./pkg/backend -run '^TestLoadNumbers$' -v -timeout 6h | grep 'LOAD |'
+LOAD_ONLY=documented LOAD_MINUTES=15 LOAD_RUNS=6 go test ./pkg/backend -run '^TestLoadNumbers$' -v -timeout 2h | grep 'LOAD |'
+
+# ADR-0019 (about 60 minutes; it also prints the documented loads, with 5 minutes: ignore those)
+LOAD_RUNS=30 LOAD_SWEEP=1 go test ./pkg/backend -run '^TestLoadNumbers$' -v -timeout 2h | grep 'LOAD |'
 ```
+
+A line has the successful panel queries and the successful rule evaluations (lowest and highest run, and the mean). The table of ADR-0022 has failures: the total minus the mean, lowest and highest over the eight variants of a load in both commands. The order at one moment is random, so the numbers differ a little from run to run. The other numbers of ADR-0022 (answers to a 429, other refresh intervals and answer times, 1000 sites) need changed copies of the code, which are not in the repository.
 
 ---
 

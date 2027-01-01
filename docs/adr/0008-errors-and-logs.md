@@ -1,6 +1,6 @@
 # 0008: Errors and logs carry no upstream text
 
-Status: accepted (2026-12-30)
+Status: accepted (2026-12-30), extended by 0022 (time of an error)
 
 **Context.** Error bodies of Catalyst Center or a proxy were shown to users and logged. Such a page can repeat request headers and with them the token.
 

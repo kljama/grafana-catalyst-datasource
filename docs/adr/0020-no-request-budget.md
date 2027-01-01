@@ -1,6 +1,6 @@
 # 0020: No request budget
 
-Status: accepted (2026-12-31)
+Status: accepted (2026-12-31); 0022 has the limits that Cisco documents, the decision stays
 
 **Context.** Catalyst Center refuses requests with 429 when there are too many. A budget in the plugin was built and reviewed before 1.7.0: it learned the limit from the first 429, let queries wait, and reserved requests for alert rules. It was not released:
 

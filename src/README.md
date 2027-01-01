@@ -60,7 +60,7 @@ Set up the datasource by providing the following:
 - **Base URL**: The root URL of your Catalyst Center instance (e.g., `https://catalyst.example.com`). The plugin handles API paths automatically. If a reverse proxy serves Catalyst Center below a path, add the path: `https://gateway.example.com/catalyst`. Do not put a user name or password in the URL.
 - **Allow unencrypted HTTP**: Needed for an `http://` base URL. Credentials are then sent in clear text.
 - **Credentials**:
-  - **Username/Password**: For token-based authentication.
+  - **Username/Password**: For token-based authentication. The plugin logs in with Basic authentication. It does not support the AES key encryption of the login that can be enabled in Catalyst Center.
   - **API Token (Optional)**: Use a pre-issued token to bypass username/password login.
 - **Verify with CA certificate**, **CA certificate**, **TLS server name**: For a certificate from a private CA. The factory certificate of Catalyst Center needs both the CA certificate and the server name, usually `dragonfly-kong-frontend`, because it comes from a private CA and does not contain the address of the appliance. With only one of the two, the check fails.
 - **Skip TLS Verification**: Turns the certificate check off. Anyone on the network path can then read the credentials. Use it for tests only.
@@ -87,7 +87,7 @@ datasources:
 
 The names are case-sensitive. Write `true` and `false` without quotes: `"true"` in quotes is an error for the settings above and for `insecureSkipVerify` and `allowInsecureHttp`.
 
-Use a Catalyst Center account with read-only rights. Everyone who can query the data source sees what this account sees.
+Use a Catalyst Center account with read-only rights. In a custom role, the permission Platform > APIs is "Deny" by default: check it if a query fails with 403. Everyone who can query the data source sees what this account sees.
 
 Click **Save & test** to confirm connectivity.
 
@@ -97,13 +97,25 @@ Grafana caches data source settings for up to 5 seconds. If you edit a data sour
 
 ## Request limit
 
-Catalyst Center refuses requests with 429 when there are too many. A query then waits once if Catalyst Center asks for at most 10 seconds, otherwise it is an error.
+Catalyst Center limits the requests per minute and refuses more with 429. Cisco documents these limits for release 3.1.6:
 
+| API | Requests per minute | What a query needs |
+|---|---|---|
+| Issues | 50 | 1 request per 25 issues: 4 with the default limit of 100, 40 with a limit of 1000. The variables `devices` and `macs` need up to 5 each |
+| Older site health | 100 | 1 per 50 sites and site type |
+| Site health summaries | 100 | 1 per 20 sites, at most 41 |
+| Site list | 100 | 1 per 500 sites, once in 5 minutes |
+
+Each API has its own limit: many issue panels do not disturb site health. A limit counts for the address of the Grafana server, so all users, panels and alert rules share it, also with other programs on this server. Newer releases can have other limits. Catalyst Center shows them under Platform > Developer Toolkit > APIs. Release 3.1.3 on ESXi does not enforce them.
+
+On large systems this can be too little. At 800 sites, one query of the site health summaries takes 41 of the 100 requests, one after another, and viewers share a result for 30 seconds only. In a simulation with 0.3 seconds per answer, a dashboard and its alert rules worked for one viewer with a refresh every minute. Alert rules failed with five viewers of that dashboard, or with two different panels of these metrics. With a refresh every 30 or 10 seconds, panels failed, and alert rules could fail. With 0.8 seconds per answer, an alert rule on these metrics did not finish within the 30 seconds that a rule has.
+
+- **After a 429,** a query waits once if Catalyst Center asks for at most 10 seconds, otherwise it is an error.
 - **Panels share results.** A panel gets the result of another panel or viewer with the same query if it was read at most 30 seconds before ("Share results for"). If Catalyst Center answers slowly, the data can be older when it arrives. A notice on the panel names the age. Failed and incomplete results are not kept.
 - **Alert rules do not use these results.** Only site health summaries that a panel is reading at the same moment are read once for both.
-- **At the limit, panels and alert rules can fail.** The plugin does not know the limit, and alert rules have no priority. If a rule must not fail, keep the requests of all dashboards and rules together below the limit, and choose in the rule what happens on an error.
+- **At the limit, panels and alert rules can fail.** Alert rules have no priority. If a rule must not fail, keep the requests of all dashboards and rules to the same API together below its limit, and choose in the rule what happens on an error.
 
-To need fewer requests: select sites or one site type, use a lower limit for issues, refresh less often, and avoid metrics of the site health summaries API on large systems (1 request per 20 sites).
+To need fewer requests: for issues, use a lower limit and fewer different panels; for site health, select one site type, and avoid metrics of the site health summaries API on large systems. Selected sites save requests only with that API. Refreshing less often helps with all of them.
 
 ---
 
@@ -115,8 +127,10 @@ To need fewer requests: select sites or one site type, use a lower limit for iss
 - **Device ID**, **Device IP**, **MAC Address**: One or more values, separated by commas.
 - **Issue Type**: Internal name of the issue, for example `switch_cpu_high`. Several values are possible.
 - **Priority**, **Status**: One or more values.
-- **AI-Driven**, **Global Issues**: Any, Yes or No.
-- **Limit**: Maximum number of issues to return, newest first. Default 100, at most 1000. The panel shows a notice when the default or the maximum cuts the result.
+- **AI-Driven**, **Global Issues**: Any, Yes or No. The effect of No for Global Issues is unclear, because the documents of Cisco contradict each other: it shows either only the issues that are not global, or all issues.
+- **Limit**: Maximum number of issues to return, newest first. Default 100, at most 1000. Each 25 issues are one request, see [Request limit](#request-limit). The panel shows a notice when the default or the maximum cuts the result.
+
+**Issues of fabric virtual networks:** In an SD-Access fabric, Catalyst Center reports an issue once for the device and once for each virtual network. The table has only the one for the device. Catalyst Center returns the others only to a request for the issues of virtual networks, which the plugin does not send.
 
 The table has these columns:
 
@@ -127,7 +141,7 @@ The table has these columns:
 | Title | Readable summary |
 | Device ID | ID of the network device or sensor: a UUID, or the MAC address for some access points |
 | MAC | MAC address of the client, or of an access point |
-| Site Name, Parent Site | Site of the issue and the next level above it |
+| Site Name, Parent Site | Site of the issue and the next level above it. Cisco documents for Site Name that it keeps the name of the time when the issue was created: after a site is renamed, older issues show the old name. The site filter still finds them. For Parent Site, Cisco says nothing about renaming |
 | Issue Type | Internal name, for example `switch_cpu_high` |
 | Entity Type | `network device`, `client`, `application` or `sensor` |
 | Last Occurred | Most recent occurrence; issues are sorted by it |
@@ -154,6 +168,8 @@ The metrics decide which API of Catalyst Center answers the query. The query ins
 | If it fails | error, or a notice if only one site type is missing | error |
 
 A query cannot have metrics that only one of the APIs has from both. Use two queries and join them by `siteId`. For an alert rule on issue counts of a large system, select sites or one site type.
+
+Without selected metrics, the table also has the column `usage`. It is in bits, but Client Data Usage of the site health summaries API (`clientDataUsage`) is in bytes: divide `usage` by 8 before you compare them.
 
 ---
 
@@ -202,7 +218,7 @@ Common messages:
 - **a site ID of the query contains the wildcard \***: Use complete site IDs, or no site for all sites.
 - **did not return the complete list of sites**, **returned no X for any site**: The answer of the site health summaries API was not complete. The query is an error, so that an alert rule does not work with missing values. Try again later.
 - **returned 404 Not Found: check the base URL**: The server does not have this API at the configured address. A path in the base URL must be the prefix of a reverse proxy.
-- **rate limit reached**: See [Request limit](#request-limit).
+- **rate limit reached**: Too many requests to this API within a minute. See [Request limit](#request-limit).
 - **This data is up to N seconds old**: A notice, no error. Another panel or viewer has read the same data. See [Request limit](#request-limit).
 - **selected sites are not in the site list**: The sites were deleted, or the query has a text that is not a site ID.
 - **no API of Catalyst Center has both**: See [Site Health Endpoint](#site-health-endpoint).
@@ -211,6 +227,9 @@ Common messages:
 - **has no metric X. The column is empty**: See [Site Health Endpoint](#site-health-endpoint).
 - **unknown site type**: Use area, building or floor.
 - **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.
+- **returned 403 Forbidden: the account may lack the permission for this API**: Check the role of the account in Catalyst Center. A proxy or firewall between Grafana and Catalyst Center can also answer 403.
+- **token API returned 401 Unauthorized**: The user name or password is wrong, or Catalyst Center requires AES key encryption for the login, which this plugin does not support.
+- **the data for the end of the time range may not be ready yet**: The site health summaries API has no complete data for this end yet. Use the time in the message as the end of the time range, or a range that ends now. The plugin reads this time from a form of the answer that Cisco does not document: without the hint, the cause can be the same.
 - **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.
 - **the data source setting jsonData.… must be …**: A provisioned setting has the wrong type, for example `"true"` in quotes.
 

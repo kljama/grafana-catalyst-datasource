@@ -22,13 +22,16 @@ import (
 
 // loadCC has issues and the sites of healthCC.
 type loadCC struct {
-	perMinute  int           // for all requests together, 0: no limit
-	window     time.Duration // of the limit, 0: a minute
-	fixed      bool          // the limit counts per clock minute, not for the last 60 seconds
-	perAPI     bool          // the limit counts for each API
-	only       string        // the limit counts for this API only
-	atOnce     int           // running requests, 0: no limit
-	retryAfter bool          // a 429 has the header Retry-After
+	perMinute int           // for all requests together, 0: no limit
+	window    time.Duration // of the limit, 0: a minute
+	fixed     bool          // the limit counts per clock minute, not for the last 60 seconds
+	perAPI    bool          // the limit counts for each API
+	only      string        // the limit counts for this API only
+	// limits are requests per window by API, each counted for itself. An API that is not
+	// in it has no limit. nil: perMinute applies.
+	limits     map[string]int
+	atOnce     int  // running requests, 0: no limit
+	retryAfter bool // a 429 has the header Retry-After
 	latency    time.Duration
 	issues     int
 	health     *healthCC
@@ -42,6 +45,10 @@ type loadCC struct {
 	running  int
 	log      []string
 }
+
+// documentedLimits are the requests per minute that Cisco documents for Catalyst Center 3.1.6,
+// for each API and client address (ADR-0022). The login has none.
+var documentedLimits = map[string]int{"assuranceIssues": 50, "siteHealthSummaries": 100, "site-health": 100, "sites": 100}
 
 func newLoadCC(areas, buildings, issues, perMinute int) *loadCC {
 	h := &healthCC{counts: map[string]int{}}
@@ -64,7 +71,11 @@ func (c *loadCC) accept(api string) (wait time.Duration, ok bool) {
 	if window == 0 {
 		window = time.Minute
 	}
-	if c.perAPI {
+	limit := c.perMinute
+	if c.limits != nil {
+		limit = c.limits[api]
+	}
+	if c.perAPI || c.limits != nil {
 		key = api
 	}
 	start := now.Add(-window)
@@ -72,11 +83,14 @@ func (c *loadCC) accept(api string) (wait time.Duration, ok bool) {
 		start = now.Truncate(window).Add(-1)
 	}
 	inWindow := slices.DeleteFunc(slices.Clone(c.accepted[key]), func(t time.Time) bool { return !t.After(start) })
-	limited := c.perMinute > 0 && (c.only == "" || c.only == api)
-	if limited && len(inWindow) >= c.perMinute || c.atOnce > 0 && c.running >= c.atOnce {
+	limited := limit > 0 && (c.only == "" || c.only == api)
+	if limited && len(inWindow) >= limit || c.atOnce > 0 && c.running >= c.atOnce {
 		c.refused++
 		if len(inWindow) > 0 {
 			wait = inWindow[0].Sub(start)
+		}
+		if c.fixed {
+			wait = now.Truncate(window).Add(window).Sub(now)
 		}
 		return wait, false
 	}
