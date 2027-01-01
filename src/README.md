@@ -139,7 +139,7 @@ The table has these columns:
 | Title | Readable summary |
 | Device ID | ID of the network device or sensor: a UUID, or the MAC address for some access points |
 | MAC | MAC address of the client, or of an access point |
-| Site Name, Parent Site | Site of the issue and the next level above it, with the names of the time when the issue was created. After a site is renamed, older issues show the old name. The site filter still finds them |
+| Site Name, Parent Site | Site of the issue and the next level above it. Cisco documents for Site Name that it keeps the name of the time when the issue was created: after a site is renamed, older issues show the old name. The site filter still finds them. For Parent Site, Cisco says nothing about renaming |
 | Issue Type | Internal name, for example `switch_cpu_high` |
 | Entity Type | `network device`, `client`, `application` or `sensor` |
 | Last Occurred | Most recent occurrence; issues are sorted by it |
