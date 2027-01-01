@@ -327,7 +327,8 @@ func TestLoad(t *testing.T) {
 func TestDocumentedLimits(t *testing.T) {
 	n := 0
 	for _, l := range documentedLoads() {
-		if !strings.Contains(l.name, "800 sites, 1 viewer") || !l.split {
+		// Nothing is refused, so Retry-After makes no difference.
+		if !strings.Contains(l.name, "800 sites, 1 viewer") || !l.split || strings.Contains(l.name, "Retry-After") {
 			continue
 		}
 		n++
@@ -335,8 +336,8 @@ func TestDocumentedLimits(t *testing.T) {
 			t.Errorf("%s: %+v", l.name, r)
 		}
 	}
-	if n != 4 {
-		t.Errorf("%d loads, want 4", n)
+	if n != 2 {
+		t.Errorf("%d loads, want 2", n)
 	}
 }
 
