@@ -166,7 +166,7 @@ go test ./pkg/backend/... -v
 go test ./pkg/backend/... -cover
 ```
 
-`TestLoad` simulates whole dashboards against a server with a request limit. This prints the numbers of ADR-0019, in about 6 minutes:
+`TestLoad` simulates whole dashboards against a server with a request limit. This prints the numbers of ADR-0019 and ADR-0022. `LOAD_ONLY=documented` selects the limits that Cisco documents:
 
 ```bash
 LOAD_RUNS=30 LOAD_SWEEP=1 go test ./pkg/backend -run '^TestLoadNumbers$' -v | grep LOAD

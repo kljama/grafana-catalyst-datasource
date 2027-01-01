@@ -111,12 +111,12 @@ Follow Catalyst Center parameter naming and type rules:
 
 ### 3.5 Rate Limiting and Performance Rules
 
-- Catalyst Center enforces rate limits. The numbers are not documented for these APIs and were not measured, so the plugin has no request budget (ADR-0020).
+- Catalyst Center enforces rate limits for each API and client address: 50 requests per minute for issues, 100 for `siteHealthSummaries`, `site-health` and `sites` (release 3.1.6, ADR-0022). The plugin has no request budget (ADR-0020).
 - **Avoid N+1 Requests:** Do not make single API calls per issue row.
 - **Shared Lists:** Panels read lists with `readCache.get` (`read_cache.go`, ADR-0019). Never change shared rows. A query with the header `FromAlert` always reads itself.
 - **Debounce Frontend Inputs:** Debounce query inputs for 400 milliseconds to reduce API load.
 - **Limit Variable Lookups:** Restrict template variable issue lookups to 5 pages (`MAX_PAGES = 5`).
-- **HTTP 429 Handling:** `request.go` retries once if `Retry-After` is at most 10 seconds. Do not add other retries.
+- **HTTP 429 Handling:** `request.go` retries once if `Retry-After` is at most 10 seconds. Do not add other retries: longer waits only move the failures (ADR-0022).
 
 ### 3.6 Response Payload Handling
 
@@ -140,9 +140,9 @@ Follow Catalyst Center parameter naming and type rules:
 - `200 OK`: Parse the payload. An answer that is not API JSON (HTML page) is an error.
 - `400 Bad Request`: Query parameters or UUID formats are invalid. Return an error message.
 - `401 Unauthorized`: Token expired or credentials invalid. Invalidate token cache, acquire a new token, and retry the request once.
-- `403 Forbidden`: The account lacks permissions. Do not log in again.
+- `403 Forbidden`: The account lacks permissions. Name the role in the error. Do not log in again.
 - `429 Too Many Requests`: Retry once if `Retry-After` is at most 10 seconds, otherwise return a rate-limit error, never a partial result.
-- `5xx Server Error`: Return an error with API name, status and numeric `errorCode`. Never show or log upstream text above DEBUG level (ADR-0008).
+- `5xx Server Error`: Return an error with API name, status and `errorCode`. Never show or log upstream text above DEBUG level (ADR-0008).
 
 ---
 

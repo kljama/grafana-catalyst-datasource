@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.7.1] - unreleased
+
+Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
+
+This release corrects differences between the plugin and the documents of Cisco. It was tested with a simulated server, not with a real Catalyst Center.
+
+### Before you update
+Saved panels, variables and alert rules keep their requests, rows, columns and values. Only error texts change: check notification policies and scripts that compare them.
+
+### Known limits
+- **The request limits of Catalyst Center are documented.** The notes of 1.6.0 and 1.7.0 say that they are unknown, and assume 50 requests per minute for everything. Release 3.1.6 accepts 50 per minute for issues and 100 each for the older site health, the site health summaries and the site list. Each API counts for itself, for all users and alert rules of one Grafana server together. The README has a table of what a query needs.
+- **Issue panels reach their limit first.** In a simulation with these limits, a dashboard with 7 panels and three alert rules worked without an error on systems with up to 800 sites. With 12 different issue panels, 6 to 14 of 45 evaluations of the rules failed. Longer waits after a 429 did not help: they only moved the failures between panels and rules.
+- **Global Issues: No** may show all issues. The documents of Cisco contradict each other.
+- **Issues of single virtual networks of a fabric** are not shown, and an issue keeps the site name of the time when it was created.
+
+### Changed
+- **A 403 names the cause:** the role of the account lacks the permission for this API.
+- **A refused login** says that the plugin supports only Basic authentication, not the AES key encryption that can be enabled in Catalyst Center.
+- **Site health summaries of a past time range:** if Catalyst Center has no complete data for the end of the range yet, the error names the end that it recommends.
+- **Error codes with letters,** for example `NCND10307`, are part of the error message.
+- **The login** sends the header `Content-Type`, which the documents require.
+
+### Fixed
+- **The site list** failed if Catalyst Center answered the request behind the last site with 204 (no content), which the documents allow.
+
 ## [1.7.0] - 2026-12-31
 
 Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
