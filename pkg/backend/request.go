@@ -44,12 +44,12 @@ const (
 )
 
 // apiError is a failed Catalyst Center request. Error() is shown to users, so it
-// carries only the API name, the HTTP status, the errorCode and texts written by
-// this plugin. The cause is for errors.Is and errors.As only.
+// carries only the API name, the HTTP status, the numeric errorCode and texts
+// written by this plugin. The cause is for errors.Is and errors.As only.
 type apiError struct {
 	api    string
 	status int    // HTTP status, 0 if there was no answer
-	code   string // errorCode of the answer, if any
+	code   string // numeric errorCode of the answer, if any
 	msg    string // explanation by this plugin
 	cause  error
 	unsent bool // the server did not get this request
@@ -211,10 +211,7 @@ const checkBaseURL = "check the base URL; a path in it must be the prefix of a r
 // statusError builds the error for a non-2xx answer. An excerpt of the body goes
 // to the log at DEBUG level only.
 func statusError(api string, req *http.Request, r *response) *apiError {
-	e := &apiError{api: api, status: r.status, code: errorCode(r.body)}
-	if letterCode.MatchString(e.code) && partOfSecret(e.code, req) {
-		e.code = ""
-	}
+	e := &apiError{api: api, status: r.status, code: numericErrorCode(r.body)}
 	switch {
 	case r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed:
 		e.msg = checkBaseURL
@@ -391,13 +388,10 @@ func readyEndTime(req *http.Request, body []byte) (ready int64, ok bool) {
 	return ready, ok
 }
 
-// letterCode is the form of the codes of /dna/intent, for example NCND10307.
-var letterCode = regexp.MustCompile(`^[A-Z]{2,8}[0-9]{3,6}$`)
-
-// errorCode reads the errorCode of a Catalyst Center error body. The response field
-// is a list on /dna/data and an object on /dna/intent. Only short numbers and codes
-// such as NCND10307 are returned: anything else would be upstream text.
-func errorCode(body []byte) string {
+// numericErrorCode reads the errorCode of a Catalyst Center error body. The
+// response field is a list on /dna/data and an object on /dna/intent. Only short
+// numbers are returned: anything else would be upstream text.
+func numericErrorCode(body []byte) string {
 	if len(body) > maxErrorBytes { // see decodeList: a long list needs much memory
 		return ""
 	}
@@ -422,9 +416,6 @@ func errorCode(body []byte) string {
 		return ""
 	}
 	code := strings.Trim(string(list[0].ErrorCode), `"`)
-	if letterCode.MatchString(code) {
-		return code
-	}
 	if n, err := strconv.ParseUint(code, 10, 32); err != nil || n > 999999 {
 		return ""
 	}

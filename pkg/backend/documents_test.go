@@ -159,43 +159,49 @@ func TestSummaries_EndTimeThatIsReady(t *testing.T) {
 	}
 }
 
-// A code such as NCND10307 is shown, but no other text of the answer.
-func TestErrorCode_Letters(t *testing.T) {
-	for code, ok := range map[string]bool{
-		"NCND10307": true, "NCND00001": true,
-		"Bad request": false, "ncnd10307": false, "NCND": false, "NCND1": false, "10307NCND": false, "NCND10307 ": false, "NCND-10307": false,
-		"NCND10307\\nx": false, "ABCDEFGHI123": false, "NCND1234567": false, "NCND10307<b>": false, "ÄÖÜ10307": false, "NCND١٢٣٤": false,
-	} {
-		want := ""
-		if ok {
-			want = code
+// A data request knows only the token, so an errorCode with letters that repeats the password or
+// the user name could not be recognized there. Only numbers are shown.
+func TestSec_ErrorCodeRepeatsNoCredential(t *testing.T) {
+	const user, password = "SVCUSR1234", "ABCD1234"
+	secrets := map[string]string{"username": user, "password": password}
+	for name, code := range map[string]string{"password": password, "user name": user, "text with the password": "X" + password} {
+		for shape, body := range map[string]string{
+			"object": `{"response":{"errorCode":"` + code + `"}}`,
+			"list":   `{"response":[{"errorCode":"` + code + `"}]}`,
+		} {
+			for _, refused := range []string{"data API", "token API"} {
+				logs := secCaptureLogs(t)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if refused == "data API" && strings.HasSuffix(r.URL.Path, "/token") {
+						_, _ = w.Write([]byte(`{"Token":"some-token-value"}`))
+						return
+					}
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(body))
+				}))
+				pc, what := secPC(1, 1, "u", srv.URL, false, secrets), name+", "+shape+", "+refused
+				shown := []string{health(t, NewDatasource(), pc).Message}
+				for _, q := range []string{`{}`, `{"queryType":"siteHealth","metrics":["issueCount"]}`} {
+					err := queryErr(NewDatasource(), pc, q)
+					if err == nil || !strings.Contains(err.Error(), "returned 400 Bad Request") {
+						t.Fatalf("%s: error = %v", what, err)
+					}
+					shown = append(shown, err.Error())
+				}
+				srv.Close()
+				logs.mu.Lock()
+				for _, line := range logs.lines {
+					if !strings.HasPrefix(line, "DEBUG ") {
+						shown = append(shown, line)
+					}
+				}
+				logs.mu.Unlock()
+				for _, text := range shown {
+					if strings.Contains(text, password) || strings.Contains(text, user) {
+						t.Errorf("%s: credential in %q", what, text)
+					}
+				}
+			}
 		}
-		if got := errorCode([]byte(`{"response":{"errorCode":"` + code + `"}}`)); got != want {
-			t.Errorf("%q: %q, want %q", code, got, want)
-		}
-	}
-}
-
-// A proxy can repeat credentials at any place of an answer.
-func TestSec_ErrorCodeIsNoCredential(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"response":{"errorCode":"ADMIN1234"}}`))
-	}))
-	defer srv.Close()
-	for name, secrets := range map[string]map[string]string{
-		"token":     {"apiToken": "ADMIN1234"},
-		"user name": {"username": "ADMIN1234", "password": "a-password"},
-		"password":  {"username": "user", "password": "xADMIN1234"},
-	} {
-		if err := queryErr(NewDatasource(), secPC(1, 1, "u", srv.URL, false, secrets), `{}`); err == nil || strings.Contains(err.Error(), "ADMIN1234") {
-			t.Errorf("%s: error = %v", name, err)
-		}
-	}
-	// A number is no secret: a password with 2007 in it must not hide the code.
-	req, _ := http.NewRequest(http.MethodGet, "https://catalyst.example.com/dna/data/api/v1/assuranceIssues", nil)
-	req.Header.Set("X-Auth-Token", "x2007")
-	if e := statusError(apiIssues, req, &response{status: 400, body: []byte(`{"response":[{"errorCode":2007}]}`)}); e.code != "2007" {
-		t.Errorf("code %q, want 2007", e.code)
 	}
 }
