@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -42,12 +44,12 @@ const (
 )
 
 // apiError is a failed Catalyst Center request. Error() is shown to users, so it
-// carries only the API name, the HTTP status, the numeric errorCode and texts
-// written by this plugin. The cause is for errors.Is and errors.As only.
+// carries only the API name, the HTTP status, the errorCode and texts written by
+// this plugin. The cause is for errors.Is and errors.As only.
 type apiError struct {
 	api    string
 	status int    // HTTP status, 0 if there was no answer
-	code   string // numeric errorCode of the answer, if any
+	code   string // errorCode of the answer, if any
 	msg    string // explanation by this plugin
 	cause  error
 	unsent bool // the server did not get this request
@@ -209,9 +211,18 @@ const checkBaseURL = "check the base URL; a path in it must be the prefix of a r
 // statusError builds the error for a non-2xx answer. An excerpt of the body goes
 // to the log at DEBUG level only.
 func statusError(api string, req *http.Request, r *response) *apiError {
-	e := &apiError{api: api, status: r.status, code: numericErrorCode(r.body)}
-	if r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed {
+	e := &apiError{api: api, status: r.status, code: errorCode(r.body)}
+	if letterCode.MatchString(e.code) && partOfSecret(e.code, req) {
+		e.code = ""
+	}
+	switch {
+	case r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed:
 		e.msg = checkBaseURL
+	case r.status == http.StatusBadRequest && api == apiHealthSummaries:
+		if ready, ok := readyEndTime(req, r.body); ok {
+			e.msg = fmt.Sprintf("the data for the end of the time range may not be ready yet; use a time range that ends at %s (endTime %d)",
+				time.UnixMilli(ready).UTC().Format("2006-01-02 15:04:05 UTC"), ready)
+		}
 	}
 	log.DefaultLogger.Warn("Catalyst Center returned an error", "api", api, "path", apiPath(req), "status", r.status, "errorCode", e.code)
 	log.DefaultLogger.Debug("Catalyst Center error body", "api", api, "excerpt", logExcerpt(string(r.body), req))
@@ -349,10 +360,44 @@ func hexRune(s string) (rune, bool) {
 	return rune(n), err == nil
 }
 
-// numericErrorCode reads the errorCode of a Catalyst Center error body. The
-// response field is a list on /dna/data and an object on /dna/intent. Only short
-// numbers are returned: anything else would be upstream text.
-func numericErrorCode(body []byte) string {
+// partOfSecret reports whether s is in a credential of the request. An answer can repeat it.
+func partOfSecret(s string, req *http.Request) bool {
+	return s != "" && slices.ContainsFunc(requestSecrets(req), func(secret string) bool { return strings.Contains(secret, s) })
+}
+
+var epochMillis = regexp.MustCompile(`\b\d{13}\b`)
+
+// readyEndTime finds the endTime that siteHealthSummaries recommends in the text of a 400
+// if there is no complete data for the endTime of the request yet. The form of the text is
+// not documented, so only a number counts that is a time within the range of the request,
+// and only if there is no second one.
+func readyEndTime(req *http.Request, body []byte) (ready int64, ok bool) {
+	if len(body) > maxErrorBytes {
+		return 0, false
+	}
+	q := req.URL.Query()
+	start, _ := strconv.ParseInt(q.Get("startTime"), 10, 64)
+	end, _ := strconv.ParseInt(q.Get("endTime"), 10, 64) // 0: the request has none
+	for _, text := range epochMillis.FindAllString(string(body), -1) {
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || n <= start || n >= end || n == ready {
+			continue
+		}
+		if ok || partOfSecret(text, req) {
+			return 0, false
+		}
+		ready, ok = n, true
+	}
+	return ready, ok
+}
+
+// letterCode is the form of the codes of /dna/intent, for example NCND10307.
+var letterCode = regexp.MustCompile(`^[A-Z]{2,8}[0-9]{3,6}$`)
+
+// errorCode reads the errorCode of a Catalyst Center error body. The response field
+// is a list on /dna/data and an object on /dna/intent. Only short numbers and codes
+// such as NCND10307 are returned: anything else would be upstream text.
+func errorCode(body []byte) string {
 	if len(body) > maxErrorBytes { // see decodeList: a long list needs much memory
 		return ""
 	}
@@ -377,6 +422,9 @@ func numericErrorCode(body []byte) string {
 		return ""
 	}
 	code := strings.Trim(string(list[0].ErrorCode), `"`)
+	if letterCode.MatchString(code) {
+		return code
+	}
 	if n, err := strconv.ParseUint(code, 10, 32); err != nil || n > 999999 {
 		return ""
 	}
@@ -449,6 +497,8 @@ func (c *Client) get(ctx context.Context, api, endpoint string, params url.Value
 		case resp.status == http.StatusUnauthorized:
 			e.msg = "the token was rejected although the login works; check the role of the account in Catalyst Center"
 			c.tokens.Reject(api, token, e)
+		case resp.status == http.StatusForbidden:
+			e.msg = "the account lacks the permission for this API; check its role in Catalyst Center"
 		case resp.status == http.StatusTooManyRequests:
 			e.msg = "Catalyst Center rate limit reached"
 			if wait > 0 {

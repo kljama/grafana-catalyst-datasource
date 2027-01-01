@@ -227,10 +227,10 @@ func TestDecodeList(t *testing.T) {
 // ---- error texts ----
 
 // Bodies recorded on a real system.
-func TestNumericErrorCode(t *testing.T) {
+func TestErrorCode(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"response":[{"errorCode":2007,"message":"Time range (1764088847516, 1798648847516) exceeds 180 days.","detail":null}],"version":"1.0"}`: "2007",
-		`{"response":{"errorCode":"NCND10307","message":"NCND10307: ...","href":"/dna/intent/api/v1/sites"},"version":"1.0"}`:                     "",
+		`{"response":{"errorCode":"NCND10307","message":"NCND10307: ...","href":"/dna/intent/api/v1/sites"},"version":"1.0"}`:                     "NCND10307",
 		`{"response":[{"errorCode":"1005"}]}`:   "1005",
 		`{"response":[{"errorCode":12345678}]}`: "", // no known code is that long
 		`{"response":[{"errorCode":-1}]}`:       "",
@@ -241,13 +241,13 @@ func TestNumericErrorCode(t *testing.T) {
 		`Http Error Code:404`:                   "",
 		``:                                      "",
 	} {
-		if got := numericErrorCode([]byte(body)); got != want {
+		if got := errorCode([]byte(body)); got != want {
 			t.Errorf("%s: %q, want %q", body, got, want)
 		}
 	}
 }
 
-func TestErrorShowsNumericCodeOnly(t *testing.T) {
+func TestErrorShowsCodeOnly(t *testing.T) {
 	f := newFakeCC(t)
 	err := queryErr(NewDatasource(), f.pluginContext("u"), `{"networkDeviceIpAddress":"notanip"}`)
 	if want := "assurance issues API returned 400 Bad Request (errorCode 2059)"; err == nil || err.Error() != want {

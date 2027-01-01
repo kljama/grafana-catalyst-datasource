@@ -89,6 +89,10 @@ func fetchPages[T any](ctx context.Context, c *Client, q pageQuery[T]) (items []
 			}
 			return nil, false, err
 		}
+		// Documented for the site list: no content. The first page always has the site Global.
+		if q.api == apiSites && resp.status == http.StatusNoContent && len(items) > 0 {
+			return items, false, nil
+		}
 		p, err := decodeList(q.api, resp, limit, q.decode)
 		if err != nil {
 			return nil, false, err

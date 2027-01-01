@@ -246,6 +246,7 @@ func (ts *tokenSource) request(ctx context.Context) (string, time.Time, error) {
 		return "", none, &apiError{api: apiToken, unsent: true, msg: "request could not be built; check the base URL"}
 	}
 	req.SetBasicAuth(ts.settings.Username, ts.settings.Password)
+	req.Header.Set("Content-Type", "application/json") // documented as required, although there is no body
 
 	resp, err := ts.up.send(apiToken, req)
 	if err != nil {
@@ -254,7 +255,7 @@ func (ts *tokenSource) request(ctx context.Context) (string, time.Time, error) {
 	if resp.status < 200 || resp.status >= 300 {
 		e := statusError(apiToken, req, resp)
 		if resp.status == http.StatusUnauthorized {
-			e.msg = "check the user name and password"
+			e.msg = "check the user name and password; the plugin supports only Basic authentication, not the AES key encryption that can be enabled in Catalyst Center"
 		}
 		return "", none, e
 	}
