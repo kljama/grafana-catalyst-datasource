@@ -225,7 +225,7 @@ Common messages:
 - **has no metric X. The column is empty**: See [Site Health Endpoint](#site-health-endpoint).
 - **unknown site type**: Use area, building or floor.
 - **answered with more data than the plugin accepts**, **the result is too large**: The limits protect the memory of the Grafana server. Use filters, a site type or fewer metrics.
-- **returned 403 Forbidden: the account lacks the permission for this API**: Check the role of the account in Catalyst Center.
+- **returned 403 Forbidden: the account may lack the permission for this API**: Check the role of the account in Catalyst Center. A proxy or firewall between Grafana and Catalyst Center can also answer 403.
 - **token API returned 401 Unauthorized**: The user name or password is wrong, or Catalyst Center requires AES key encryption for the login, which this plugin does not support.
 - **the data for the end of the time range may not be ready yet**: The site health summaries API has no complete data for this end yet. Use the time in the message as the end of the time range, or a range that ends now.
 - **the token was rejected although the login works**: The account probably lacks a role for this API. Other queries keep working. The plugin asks this API again after 30 seconds.

@@ -489,7 +489,7 @@ func (c *Client) get(ctx context.Context, api, endpoint string, params url.Value
 			e.msg = "the token was rejected although the login works; check the role of the account in Catalyst Center"
 			c.tokens.Reject(api, token, e)
 		case resp.status == http.StatusForbidden:
-			e.msg = "the account lacks the permission for this API; check its role in Catalyst Center"
+			e.msg = "the account may lack the permission for this API; check its role in Catalyst Center, and any proxy in between"
 		case resp.status == http.StatusTooManyRequests:
 			e.msg = "Catalyst Center rate limit reached"
 			if wait > 0 {

@@ -44,7 +44,7 @@ Status: accepted (2027-01-01). Replaces the assumptions about the limit in 0018 
 - **`isGlobal=false` is still sent** for "Global Issues: No". The API reference says that all issues are returned then, the specification says only those that are not global. A change could silence alert rules. Editor and README say that the effect is unclear.
 - **`fabricVnDriven` is not sent.** The specification says that `true` returns only issues of fabric virtual networks. It would remove all others, not add the missing ones.
 - **Error texts:**
-  - A 403 names the role: the documents have 403 for a missing permission.
+  - A 403 names the role, because the documents have 403 for a missing permission, and a proxy in between, because a proxy or firewall can answer 403 too.
   - A refused login says that only Basic authentication is supported. Catalyst Center can be set to AES key encryption.
   - siteHealthSummaries answers 400 if there is no data for the `endTime` yet, and recommends another one in its text. The plugin shows this time, never the text. The form of the text is not documented: the plugin takes a number of 13 digits that lies inside the requested range, if there is exactly one and it is no part of a credential.
 - **Error codes stay numeric,** as in 1.7.0 (0008). Codes with letters, such as `NCND10307` of `/dna/intent`, are not shown. A data request knows only the token, so a code that repeats the password or the user name cannot be recognized there.

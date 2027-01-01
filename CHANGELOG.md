@@ -21,7 +21,7 @@ Saved panels, variables and alert rules keep their requests, rows, columns and v
 - **Issues of single virtual networks of a fabric** are not shown, and an issue keeps the site name of the time when it was created.
 
 ### Changed
-- **A 403 names the cause:** the role of the account lacks the permission for this API.
+- **A 403 says what to check:** the role of the account may lack the permission for this API. A proxy or firewall in between can also answer 403.
 - **A refused login** says that the plugin supports only Basic authentication, not the AES key encryption that can be enabled in Catalyst Center.
 - **Site health summaries of a past time range:** if Catalyst Center has no complete data for the end of the range yet, the error names the end that it recommends.
 - **The login** sends the header `Content-Type`, which the documents require.

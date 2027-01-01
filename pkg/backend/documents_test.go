@@ -15,15 +15,15 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 )
 
-// The documents name 403 for a missing permission.
-func TestForbidden_NamesTheRole(t *testing.T) {
+// The documents name 403 for a missing permission. A proxy or firewall can answer 403 too.
+func TestForbidden_NamesRoleAndProxy(t *testing.T) {
 	for name, call := range callPaths {
 		f := newFakeCC(t)
 		for _, ep := range []fakeEndpoint{epIssues, epSites, epSiteHealthV1, epSiteHealthSummaries} {
 			f.SetStatus(ep, http.StatusForbidden)
 		}
 		err := call(NewDatasource(), f.pluginContext("u"))
-		if err == nil || !strings.Contains(err.Error(), "returned 403 Forbidden: the account lacks the permission for this API; check its role in Catalyst Center") {
+		if err == nil || !strings.Contains(err.Error(), "returned 403 Forbidden: the account may lack the permission for this API; check its role in Catalyst Center, and any proxy in between") {
 			t.Errorf("%s: error = %v", name, err)
 		}
 	}
