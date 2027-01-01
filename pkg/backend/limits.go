@@ -34,8 +34,9 @@ const (
 	maxConcurrentRequests = 5        // per data source
 
 	// Site health summaries: one panel and one alert rule with 40 requests each stay below the
-	// documented 100 per minute, more viewers or queries need not (ADR-0022). 40 requests need
-	// 20 s at 0.5 s per answer.
+	// documented 100 per minute if one viewer's dashboard refreshes every minute; more viewers,
+	// queries or refreshes need not (ADR-0022). 40 requests one after another take 20 s at 0.5 s
+	// per answer, and 32 s at 0.8 s: more than the 30 s of an alert rule.
 	maxSummaryPages  = 40
 	maxSummaryRows   = maxSummaryPages * healthSummariesPageSize
 	summariesTimeout = time.Minute // all pages of one filter

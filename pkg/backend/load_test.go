@@ -327,9 +327,11 @@ func TestLoad(t *testing.T) {
 }
 
 // The documented limits are enough for one viewer's dashboard and three rules on a system with
-// as many sites as one query can read, also if both have their own instance. More sites per
-// query (limits.go) would end this: the panel and the rule read the site health summaries apart.
-// They are not enough for five viewers or for two different panels of the summaries (ADR-0022).
+// as many sites as one query can read, also if both have their own instance, if the dashboard
+// refreshes every minute and an answer takes 0.3 s, as here. More sites per query (limits.go)
+// would end this: the panel and the rule read the site health summaries apart. They are not
+// enough for five viewers, two different panels of the summaries, a refresh every 30 s or
+// answers of 0.8 s (ADR-0022).
 func TestDocumentedLimits(t *testing.T) {
 	n := 0
 	for _, l := range documentedLoads() {
@@ -349,7 +351,8 @@ func TestDocumentedLimits(t *testing.T) {
 
 // TestLoadNumbers prints the numbers of docs/adr/0019 and 0022. LOAD_RUNS is the number of runs. With
 // LOAD_SWEEP, the rules of each run start at another second of the minute. LOAD_ONLY is a
-// part of the names.
+// part of the names. LOAD_MINUTES is the simulated time, 5 by default. DEVELOPER_GUIDE.md has
+// the commands.
 func TestLoadNumbers(t *testing.T) {
 	runs, _ := strconv.Atoi(os.Getenv("LOAD_RUNS"))
 	if runs == 0 {
