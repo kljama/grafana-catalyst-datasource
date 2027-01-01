@@ -233,7 +233,7 @@ func documentedLoads() (all []load) {
 		{name: "500 sites, 1 viewer", sites: 500, panels: loadOverview, viewers: oneViewer},
 		{name: "200 sites, 5 viewers", sites: 200, panels: loadOverview, viewers: fiveViewers},
 		{name: "500 sites, 5 viewers", sites: 500, panels: loadOverview, viewers: fiveViewers},
-		{name: "800 sites, 1 viewer", sites: 799, panels: loadOverview, viewers: oneViewer},
+		{name: "800 sites, 1 viewer", sites: maxSummaryRows - 1, panels: loadOverview, viewers: oneViewer},
 		{name: "12 issue panels, 1 viewer", sites: 200, panels: issuePanels, viewers: oneViewer},
 		{name: "an issue panel with limit 1000, 1 viewer", sites: 200, panels: append([]string{`{"limit":1000}`}, loadOverview...), viewers: oneViewer, issues: 2000},
 		{name: "rules only", sites: 500},
