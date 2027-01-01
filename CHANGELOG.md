@@ -24,7 +24,6 @@ Saved panels, variables and alert rules keep their requests, rows, columns and v
 - **A 403 names the cause:** the role of the account lacks the permission for this API.
 - **A refused login** says that the plugin supports only Basic authentication, not the AES key encryption that can be enabled in Catalyst Center.
 - **Site health summaries of a past time range:** if Catalyst Center has no complete data for the end of the range yet, the error names the end that it recommends.
-- **Error codes with letters,** for example `NCND10307`, are part of the error message.
 - **The login** sends the header `Content-Type`, which the documents require.
 
 ### Fixed

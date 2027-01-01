@@ -206,7 +206,7 @@ localStorage.setItem('catalyst_log_level', 'DEBUG');
 
 Then reload Grafana and check browser console for detailed logs.
 
-Error messages show the API name, the HTTP status and the error code of Catalyst Center. To see an excerpt of the answer, set the Grafana log level to `debug`. The target of a refused redirect is in the Grafana server log. Grafana's "Download diagnostics" contains no requests of this plugin, because they carry the service token. The time range of an issues query can be at most 180 days.
+Error messages show the API name, the HTTP status and the numeric error code of Catalyst Center. To see an excerpt of the answer, set the Grafana log level to `debug`. The target of a refused redirect is in the Grafana server log. Grafana's "Download diagnostics" contains no requests of this plugin, because they carry the service token. The time range of an issues query can be at most 180 days.
 
 Common messages:
 

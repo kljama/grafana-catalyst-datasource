@@ -1,6 +1,6 @@
 # 0022: The request limits that Cisco documents, and what the plugin does at them
 
-Status: accepted (2027-01-01). Replaces the assumptions about the limit in 0018 and 0020; their decisions stay. Extends 0008 (error codes, time of an error)
+Status: accepted (2027-01-01). Replaces the assumptions about the limit in 0018 and 0020; their decisions stay. Extends 0008 (time of an error)
 
 **Context.** 0018 and 0020 say that nobody knows the request limit of Catalyst Center. Cisco documents it, but not on the visible page: it is the field `x-rapi-rateLimiting` in the data of the [API reference](https://developer.cisco.com/docs/catalyst-center/) for 3.1.6.
 
@@ -46,8 +46,9 @@ Status: accepted (2027-01-01). Replaces the assumptions about the limit in 0018 
 - **Error texts:**
   - A 403 names the role: the documents have 403 for a missing permission.
   - A refused login says that only Basic authentication is supported. Catalyst Center can be set to AES key encryption.
-  - Codes such as `NCND10307` are shown if they are 2 to 8 capital letters and 3 to 6 digits, and no part of a credential.
   - siteHealthSummaries answers 400 if there is no data for the `endTime` yet, and recommends another one in its text. The plugin shows this time, never the text. The form of the text is not documented: the plugin takes a number of 13 digits that lies inside the requested range, if there is exactly one and it is no part of a credential.
+- **Error codes stay numeric,** as in 1.7.0 (0008). Codes with letters, such as `NCND10307` of `/dna/intent`, are not shown. A data request knows only the token, so a code that repeats the password or the user name cannot be recognized there.
+- **Residual risk.** Two values are still taken from an answer: a numeric error code of up to 6 digits, as in 1.7.0, and the recommended `endTime`, a number of 13 digits inside the requested range. A server or proxy that puts a password or user name of such a form into these places gets it shown. The `endTime` is compared with the credentials of its request only, which for a data request is the token.
 - **204 ends the site list** if sites were read before. As the first answer it stays an error, because there is always the site Global.
 - **The login sends `Content-Type: application/json`,** which the documents require although the request has no body.
 

@@ -142,7 +142,7 @@ Follow Catalyst Center parameter naming and type rules:
 - `401 Unauthorized`: Token expired or credentials invalid. Invalidate token cache, acquire a new token, and retry the request once.
 - `403 Forbidden`: The account lacks permissions. Name the role in the error. Do not log in again.
 - `429 Too Many Requests`: Retry once if `Retry-After` is at most 10 seconds, otherwise return a rate-limit error, never a partial result.
-- `5xx Server Error`: Return an error with API name, status and `errorCode`. Never show or log upstream text above DEBUG level (ADR-0008).
+- `5xx Server Error`: Return an error with API name, status and numeric `errorCode`. Never show or log upstream text above DEBUG level (ADR-0008).
 
 ---
 
