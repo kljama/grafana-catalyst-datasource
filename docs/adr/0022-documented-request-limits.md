@@ -16,31 +16,45 @@ Status: accepted (2027-01-01). Replaces the assumptions about the limit in 0018 
 - Not documented: how a minute is counted, and which header a 429 has. Cisco's Python SDK waits for `Retry-After`, or 15 seconds without it; its Go SDK waits 1 minute.
 - Release 3.1.3 on ESXi does not enforce the limits (release notes). No 429 there proves nothing.
 
-`TestLoadNumbers` simulates these limits for 15 minutes, with three alert rules (100 issues, site health summaries, older site health) that are evaluated every minute and a dashboard that refreshes every minute. Each load ran with a minute that starts with the clock and with the last 60 seconds, with and without `Retry-After`, and with rules and panels in one instance and in two (Grafana 13.4.1). The ranges cover these variants:
+`TestLoadNumbers` simulates these limits for 15 minutes, with three alert rules (100 issues, site health summaries, older site health) that are evaluated every minute and a dashboard that refreshes every minute. Each load ran with a minute that starts with the clock and with the last 60 seconds, with and without `Retry-After`, and with rules and panels in one instance and in two (Grafana 13.4.1). Each of these eight variants ran 30 times with the rules starting at 30 different seconds of the minute, and 6 times with the rules at the seconds 0, 10 and 20. The ranges are the lowest and highest mean over all of this. The seconds matter: with the 12 issue panels, rules at the seconds 0, 10 and 20 failed 0 to 6 times, rules spread over the minute 6 to 14 times.
 
 | Dashboard | Failed evaluations of 45 | Failed panel queries |
 |---|---|---|
 | none | 0 | |
 | 7 panels, 1 viewer, 50, 500 or 800 sites | 0 | 0 of 105 |
-| 7 panels, 5 viewers who open it within a minute, 200 or 500 sites | 0.2 to 0.5 | 4 to 8 of 525 |
-| 12 different issue panels with limit 100, 1 viewer | 6 to 14 | 9 to 46 of 180 |
-| 7 panels and one issue panel with limit 1000, 1 viewer | 4 to 10 | 15 to 24 of 120 |
+| 7 panels, 5 viewers who open it within a minute, 200 or 500 sites | 0 to 1 | 4 to 8 of 525 |
+| 7 panels, 5 viewers who open it within a minute, 800 sites | 9 to 15 | 14 to 63 of 525 |
+| 2 different panels of the site health summaries, 1 viewer, 800 sites | 9 to 15 | 0 to 11 of 30 |
+| 8 different issue panels with limit 100, 1 viewer | 0 | 0 of 120 |
+| 12 different issue panels with limit 100, 1 viewer | 0 to 14 | 10 to 49 of 180 |
+| 7 panels and one issue panel with limit 1000, 1 viewer | 0 to 12 | 15 to 23 of 120 |
 
 **Decision.**
 
-- **The handling of a 429 stays:** one retry if `Retry-After` is at most 10 seconds, otherwise an error at once. Waiting longer was measured with the 12 issue panels, 30 runs each. It moves the failures, it does not remove them, because the requests stay above the limit:
+- **The handling of a 429 stays in 1.7.1:** one retry if `Retry-After` is at most 10 seconds, otherwise an error at once. Other answers were tried in the same simulation. Change of the failed queries with the 12 issue panels against this handling, over the eight variants, 30 runs each (minus: fewer failures):
 
   | Answer to a 429 | Rules, of 45 | Panels, of 180 |
   |---|---|---|
-  | wait for any `Retry-After`, or 15 s without one | from 3.6 fewer to 4.2 more | from 13.0 fewer to 18.6 more |
-  | the same, up to 4 times | from 3.6 fewer to 4.2 more | from 12.4 fewer to 26.9 more |
-  | wait only in alert rules | 0.3 to 4.7 more | 0.4 to 11.5 fewer |
-  | wait only in panels | from 6.4 fewer to 0.1 more | from 2.7 fewer to 31.2 more |
-  | wait for any `Retry-After`, or 60 s without one | up to 4.2 more | up to 12.4 fewer |
+  | one retry after 3 s without `Retry-After` | -0.6 to +6.5 | -23.6 to +1.0 |
+  | one retry after 15 s without `Retry-After` | -1.2 to +3.6 | -18.1 to +1.8 |
+  | wait for any `Retry-After`, no retry without one | -4.2 to +0.2 | -0.1 to +13.0 |
+  | wait for any `Retry-After`, or 15 s without one, once | -4.2 to +3.6 | -18.2 to +13.2 |
+  | the same, up to 4 times | -4.2 to +3.6 | -26.9 to +13.1 |
+  | wait for any `Retry-After`, or 60 s without one, once | -4.2 to 0 | -0.1 to +12.6 |
+  | wait for any `Retry-After`, or 5 s without one, up to 20 times | -5.1 to +3.1 | -26.8 to +13.0 |
+  | wait (15 s without `Retry-After`, twice) in alert rules only | -4.7 to -0.2 | +0.7 to +11.3 |
+  | wait (15 s without `Retry-After`, 4 times) in panels only | -0.4 to +6.5 | -31.3 to +3.9 |
 
-  In every line, rules or panels that 1.7.0 answered fail in some variant. An error that came after 3 seconds can take 60 seconds. A rule has 30 seconds, so most waits for the next minute do not fit.
+  The reasons to keep the handling:
+  - Near the limit, waiting removes failures. In a second simulation, with answer times between 0.2 and 0.6 s, 8 issue panels lost 6.7 of 120 panel queries if the limit counts the last 60 seconds and a 429 has no `Retry-After`, and none with one retry after 3 or 15 s. With the fixed answer times of `TestLoadNumbers`, these panels lose nothing either way.
+  - Far above the limit, waiting moves failures between panels and rules. With 12 issue panels, each of the longer policies was worse in some variant.
+  - Except with the 3 s retry, the slowest errors took 30 to 60 seconds instead of at most 23. A rule has 30 seconds.
+  - Which wait helps depends on what a real system does, and that is not known: how it counts a minute and whether it sends `Retry-After`.
+
+  Candidate for a later release, after a real 429 was seen: one retry after 3 s if there is no `Retry-After`. It is not free: in one variant it moved failures from panels to rules (rules 5.8 to 10.8 of 45, panels 46.2 to 26.4 of 180).
+
 - **No budget** (0020). The limits count per client address, but the plugin does not know who else uses that address, and the two instances of Grafana 13.4.1 do not know each other.
-- **800 sites per query of siteHealthSummaries stay,** now for another reason than in 0018. 800 sites need 41 requests. A panel and an alert rule do not share them, so both together need 82 of 100 per minute. With 1000 sites and a higher limit for the query, 1 to 5 of 15 evaluations failed in the same simulation. The memory is no reason: 1200 rows needed 31 MiB. `TestDocumentedLimits` checks the 800 sites.
+- **800 sites per query of siteHealthSummaries stay,** now for another reason than in 0018. 800 sites need 41 requests. A panel and an alert rule do not share them, so both together need 82 of 100 per minute. That is enough for one viewer with one query of the summaries, not for five viewers or a second query (table above): viewers share a result for 30 seconds only. With 1000 sites and a higher limit for the query, up to 3 of 45 evaluations of the rules failed in the same simulation, with one viewer. `TestDocumentedLimits` checks the 800 sites with one viewer.
 - **`isGlobal=false` is still sent** for "Global Issues: No". The API reference says that all issues are returned then, the specification says only those that are not global. A change could silence alert rules. Editor and README say that the effect is unclear.
 - **`fabricVnDriven` is not sent.** The specification says that `true` returns only issues of fabric virtual networks. It would remove all others, not add the missing ones.
 - **Error texts:**
@@ -52,4 +66,4 @@ Status: accepted (2027-01-01). Replaces the assumptions about the limit in 0018 
 - **204 ends the site list** if sites were read before. As the first answer it stays an error, because there is always the site Global.
 - **The login sends `Content-Type: application/json`,** which the documents require although the request has no body.
 
-**Consequences.** The issues API is the scarce one: a panel with the default limit needs 4 of 50 requests, one with a limit of 1000 needs 40. A real Catalyst Center was still not measured.
+**Consequences.** The issues API is the scarce one: a panel with the default limit needs 4 of 50 requests, one with a limit of 1000 needs 40. On large systems the site health summaries are scarce too. A real Catalyst Center was still not measured.

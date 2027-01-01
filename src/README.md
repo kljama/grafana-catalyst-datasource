@@ -108,6 +108,8 @@ Catalyst Center limits the requests per minute and refuses more with 429. Cisco 
 
 Each API has its own limit: many issue panels do not disturb site health. A limit counts for the address of the Grafana server, so all users, panels and alert rules share it, also with other programs on this server. Newer releases can have other limits. Catalyst Center shows them under Platform > Developer Toolkit > APIs. Release 3.1.3 on ESXi does not enforce them.
 
+On large systems this can be too little for several viewers. At 800 sites, one query of the site health summaries takes 41 of the 100 requests, and viewers share a result for 30 seconds only. In a simulation, five viewers of one dashboard, or one viewer with two different panels of these metrics, made alert rules fail.
+
 - **After a 429,** a query waits once if Catalyst Center asks for at most 10 seconds, otherwise it is an error.
 - **Panels share results.** A panel gets the result of another panel or viewer with the same query if it was read at most 30 seconds before ("Share results for"). If Catalyst Center answers slowly, the data can be older when it arrives. A notice on the panel names the age. Failed and incomplete results are not kept.
 - **Alert rules do not use these results.** Only site health summaries that a panel is reading at the same moment are read once for both.

@@ -116,7 +116,7 @@ Follow Catalyst Center parameter naming and type rules:
 - **Shared Lists:** Panels read lists with `readCache.get` (`read_cache.go`, ADR-0019). Never change shared rows. A query with the header `FromAlert` always reads itself.
 - **Debounce Frontend Inputs:** Debounce query inputs for 400 milliseconds to reduce API load.
 - **Limit Variable Lookups:** Restrict template variable issue lookups to 5 pages (`MAX_PAGES = 5`).
-- **HTTP 429 Handling:** `request.go` retries once if `Retry-After` is at most 10 seconds. Do not add other retries: longer waits only move the failures (ADR-0022).
+- **HTTP 429 Handling:** `request.go` retries once if `Retry-After` is at most 10 seconds. Do not add other retries without a new measurement: near the limit a wait can remove failures, far above it, waiting moves them between panels and alert rules (ADR-0022).
 
 ### 3.6 Response Payload Handling
 

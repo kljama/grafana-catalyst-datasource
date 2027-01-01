@@ -16,7 +16,8 @@ Saved panels, variables and alert rules keep their requests, rows, columns and v
 
 ### Known limits
 - **The request limits of Catalyst Center are documented.** The notes of 1.6.0 and 1.7.0 say that they are unknown, and assume 50 requests per minute for everything. Release 3.1.6 accepts 50 per minute for issues and 100 each for the older site health, the site health summaries and the site list. Each API counts for itself, for all users and alert rules of one Grafana server together. The README has a table of what a query needs.
-- **Issue panels reach their limit first.** In a simulation with these limits, a dashboard with 7 panels and three alert rules worked without an error on systems with up to 800 sites. With 12 different issue panels, 6 to 14 of 45 evaluations of the rules failed. Longer waits after a 429 did not help: they only moved the failures between panels and rules.
+- **At these limits, panels and alert rules can fail.** In a simulation, a dashboard with 7 panels and three alert rules worked without an error for **one viewer** on systems with up to 800 sites. With five viewers who open it within a minute at 800 sites, 9 to 15 of 45 evaluations of the rules and 14 to 63 of 525 panel queries failed. One viewer with two different panels of the site health summaries at 800 sites: 9 to 15 of 45 evaluations failed. One viewer with 12 different issue panels: up to 14 of 45.
+- **The handling of a 429 is unchanged.** In simulations, waiting longer removed failures near the limit. Far above it, it moved them between panels and alert rules. What helps on a real system is not known (ADR-0022).
 - **Global Issues: No** may show all issues. The documents of Cisco contradict each other.
 - **Issues of single virtual networks of a fabric** are not shown, and an issue keeps the site name of the time when it was created.
 
