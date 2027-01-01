@@ -57,6 +57,7 @@ type load struct {
 	perMinute  int
 	server     func(*loadCC)
 	split      bool // rules have their own instance, as in Grafana 13.4.1
+	issues     int  // 0: 300
 }
 
 type loadResult struct {
@@ -64,6 +65,7 @@ type loadResult struct {
 	half                               int // results with half of the sites
 	sent, refused                      int
 	slowest                            time.Duration
+	slowestError                       time.Duration
 	errors                             map[string]int
 }
 
@@ -81,7 +83,11 @@ func init() {
 func (l load) run(t *testing.T, settings string) (res loadResult) {
 	res.errors = map[string]int{}
 	synctest.Test(t, func(t *testing.T) {
-		c := newLoadCC(max(1, l.sites/5), l.sites-l.sites/5, 300, l.perMinute)
+		issues := l.issues
+		if issues == 0 {
+			issues = 300
+		}
+		c := newLoadCC(max(1, l.sites/5), l.sites-l.sites/5, issues, l.perMinute)
 		if l.server != nil {
 			l.server(c)
 		}
@@ -103,6 +109,7 @@ func (l load) run(t *testing.T, settings string) (res loadResult) {
 			switch {
 			case dr.Error != nil:
 				res.errors[kind+": "+dr.Error.Error()]++
+				res.slowestError = max(res.slowestError, time.Since(start))
 			case frameHasNotice(dr, "are missing"): // 1.6.0 after a 429: no success
 				res.half++
 			default:
@@ -214,6 +221,45 @@ func loads() (all []load) {
 	return all
 }
 
+// documentedLoads are dashboards and rules at the limits that Cisco documents (ADR-0022). The
+// documents say neither how a minute is counted nor whether a 429 has a Retry-After.
+func documentedLoads() (all []load) {
+	var issuePanels []string
+	for i := range 12 {
+		issuePanels = append(issuePanels, `{"limit":100,"siteId":["`+fakeUUID(2+i)+`"]}`)
+	}
+	for _, l := range []load{
+		{name: "50 sites, 1 viewer", sites: 50, panels: loadOverview, viewers: oneViewer},
+		{name: "500 sites, 1 viewer", sites: 500, panels: loadOverview, viewers: oneViewer},
+		{name: "200 sites, 5 viewers", sites: 200, panels: loadOverview, viewers: fiveViewers},
+		{name: "500 sites, 5 viewers", sites: 500, panels: loadOverview, viewers: fiveViewers},
+		{name: "800 sites, 1 viewer", sites: 799, panels: loadOverview, viewers: oneViewer},
+		{name: "12 issue panels, 1 viewer", sites: 200, panels: issuePanels, viewers: oneViewer},
+		{name: "an issue panel with limit 1000, 1 viewer", sites: 200, panels: append([]string{`{"limit":1000}`}, loadOverview...), viewers: oneViewer, issues: 2000},
+		{name: "rules only", sites: 500},
+	} {
+		l.alerts = loadAlerts
+		for _, w := range []struct {
+			name              string
+			fixed, retryAfter bool
+		}{
+			{"clock minute", true, false}, {"clock minute, Retry-After", true, true},
+			{"last 60 s", false, false}, {"last 60 s, Retry-After", false, true},
+		} {
+			for _, split := range []bool{true, false} {
+				v := l
+				v.name, v.split = "documented, "+l.name+", "+w.name, split
+				if split {
+					v.name += ", two instances"
+				}
+				v.server = func(c *loadCC) { c.limits, c.fixed, c.retryAfter = documentedLimits, w.fixed, w.retryAfter }
+				all = append(all, v)
+			}
+		}
+	}
+	return all
+}
+
 func panelsOK(r loadResult) int { return r.panelsOK }
 func alertsOK(r loadResult) int { return r.alertsOK }
 
@@ -275,7 +321,26 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// TestLoadNumbers prints the numbers of docs/adr/0019. LOAD_RUNS is the number of runs. With
+// The documented limits are enough for a dashboard and three rules on a system with as many
+// sites as one query can read, also if both have their own instance. More sites per query
+// (limits.go) would end this: the panel and the rule read the site health summaries apart.
+func TestDocumentedLimits(t *testing.T) {
+	n := 0
+	for _, l := range documentedLoads() {
+		if !strings.Contains(l.name, "800 sites, 1 viewer") || !l.split {
+			continue
+		}
+		n++
+		if r := l.run(t, ""); r.panelsOK != r.panels || r.alertsOK != r.alerts || r.refused != 0 || r.slowest > 20*time.Second {
+			t.Errorf("%s: %+v", l.name, r)
+		}
+	}
+	if n != 4 {
+		t.Errorf("%d loads, want 4", n)
+	}
+}
+
+// TestLoadNumbers prints the numbers of docs/adr/0019 and 0022. LOAD_RUNS is the number of runs. With
 // LOAD_SWEEP, the rules of each run start at another second of the minute. LOAD_ONLY is a
 // part of the names.
 func TestLoadNumbers(t *testing.T) {
@@ -283,7 +348,7 @@ func TestLoadNumbers(t *testing.T) {
 	if runs == 0 {
 		t.Skip("LOAD_RUNS is not set")
 	}
-	for _, l := range loads() {
+	for _, l := range slices.Concat(loads(), documentedLoads()) {
 		if !strings.Contains(l.name, os.Getenv("LOAD_ONLY")) {
 			continue
 		}
@@ -295,7 +360,11 @@ func TestLoadNumbers(t *testing.T) {
 			s = append(s, l.run(t, ""))
 		}
 		mean := func(f func(loadResult) int) float64 { return float64(s.sum(f)) / float64(runs) }
-		t.Logf("LOAD | %s | %s/%d (%.1f) | %s/%d (%.1f) | %s | %s | %s |", l.name, s.spread(panelsOK), s[0].panels, mean(panelsOK), s.spread(alertsOK), s[0].alerts, mean(alertsOK),
-			s.spread(func(r loadResult) int { return r.half }), s.spread(func(r loadResult) int { return r.sent }), s.spread(func(r loadResult) int { return r.refused }))
+		var slow, slowError time.Duration
+		for _, r := range s {
+			slow, slowError = max(slow, r.slowest), max(slowError, r.slowestError)
+		}
+		t.Logf("LOAD | %s | %s/%d (%.1f) | %s/%d (%.1f) | %s | %s | %s | %.1f s | %.1f s |", l.name, s.spread(panelsOK), s[0].panels, mean(panelsOK), s.spread(alertsOK), s[0].alerts, mean(alertsOK),
+			s.spread(func(r loadResult) int { return r.half }), s.spread(func(r loadResult) int { return r.sent }), s.spread(func(r loadResult) int { return r.refused }), slow.Seconds(), slowError.Seconds())
 	}
 }
