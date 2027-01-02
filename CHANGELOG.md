@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.7.2] - 2027-01-02
+
+Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
+
+This release updates dependencies. The code of the plugin is unchanged. It was tested with a simulated server, not with a real Catalyst Center.
+
+### Before you update
+Saved panels, variables and alert rules need no change. If tracing is enabled in Grafana, check searches and dashboards for the attribute `rpc.response.status_code` on the gRPC spans of the plugin: it is now `rpc.status_code`.
+
+### Changed
+- **Go modules of the backend** are updated, among them `google.golang.org/grpc` 1.86.0. govulncheck found no vulnerability before or after.
+- **Build tools of the frontend** are updated. `module.js` differs from 1.7.1 only in how it is minified.
+
 ## [1.7.1] - 2027-01-01
 
 Requires Catalyst Center 3.1.6 or later. The backend is built for linux/amd64 only, and the plugin is unsigned.
